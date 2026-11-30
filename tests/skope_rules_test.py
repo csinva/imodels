@@ -1,6 +1,8 @@
 """
 Testing for SkopeRules algorithm
 """
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -208,3 +210,10 @@ def test_fpskope_learns_rules_with_few_features():
                               max_depth_duplication=1).fit(X, y)
     assert len(model.rules_) > 0
     assert np.mean(model.predict(X) == y) > 0.9
+
+
+def test_imports_without_six():
+    """six is not a dependency, so imodels must import without it"""
+    script = 'import sys; sys.modules["six"] = None; import imodels'
+    out = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr

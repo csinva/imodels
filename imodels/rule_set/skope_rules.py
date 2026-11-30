@@ -78,7 +78,6 @@ from typing import List, Tuple
 
 import numpy as np
 import pandas
-import six
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.utils.multiclass import check_classification_targets, unique_labels
 from sklearn.utils.validation import check_array, check_is_fitted
@@ -298,7 +297,7 @@ class SkopeRulesClassifier(ClassifierMixin, RuleSet, BaseEstimator):
         # ensure that max_samples is in [1, n_samples]:
         n_samples = X.shape[0]
 
-        if isinstance(self.max_samples, six.string_types):
+        if isinstance(self.max_samples, str):
             raise ValueError(
                 'max_samples (%s) is not supported. Valid choices are: "auto", int or float'
                 % self.max_samples
