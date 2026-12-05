@@ -41,6 +41,7 @@ DOT_C = (30.47, 38.79)                  # centre of the i's dot
 # ---------- text ----------
 SIZE, WEIGHT, X0, BASE = 69.5, 600, 53.25, 86.25  # fitted to the original "models"
 TAG_SIZE, TAG_WEIGHT = 21, 500
+TILT = 10  # degrees for the tilted alternative (positive = leans right into the word, like an italic i)
 
 
 @functools.lru_cache(None)
@@ -89,17 +90,33 @@ def mark(ring=RING, glare=LIGHT, ink=INK, inner=None):
     return "".join(s)
 
 
+PIVOT = (30.47, 87.47)  # bottom of the i's stem: the tilted mark rotates around it
+
+
+def tilt_shift(tilt):
+    """(left, right) movement of the lens when the mark is rotated by tilt degrees (positive = clockwise, leans right)."""
+    import math
+    a = math.radians(tilt); dx, dy = LENS_C[0] - PIVOT[0], LENS_C[1] - PIVOT[1]
+    cx = PIVOT[0] + dx * math.cos(a) - dy * math.sin(a)
+    return min(0.0, cx - LENS_C[0]), max(0.0, cx - LENS_C[0])
+
+
+def tilted(m, tilt):
+    return f'<g transform="rotate({tilt} {PIVOT[0]} {PIVOT[1]})">{m}</g>' if tilt else m
+
+
 def svg(body, w, h, title, bg=None):
     rect = f'<rect width="{w:.1f}" height="{h}" fill="{bg}"/>' if bg else ""
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.1f} {h}" role="img" aria-label="{title}">'
             f"<title>{title}</title>{rect}{body}</svg>\n")
 
 
-def wordmark(p, v, tagline=False):
+def wordmark(p, v, tagline=False, tilt=0):
     """Lens-i mark + name in Comfortaa (+ optional tagline centred under it). Same height (104) for every project."""
     P, acc = PROJECTS[p], accent(p, v)
     tint = None if v == "C" else acc
-    x = X0 + P.get("dx", 0)
+    left, right = tilt_shift(tilt)  # lens moves left: shift everything right; lens moves right: push the text right
+    x = X0 + P.get("dx", 0) + right
     body, wname = runs([(t, tint if (k and tint) else GREY) for t, k in P["name"]], x, BASE, SIZE, WEIGHT)
     w = x + wname + 6
     if "eyebrow" in P:  # small word over the start of the name, right of the lens
@@ -115,13 +132,18 @@ def wordmark(p, v, tagline=False):
         tx = max(6, (w - tw) / 2)
         body += f'<g transform="translate({tx:.2f} {BASE + 42})">{tb}</g>'
         w, h = max(w, tw + 12), 138
-    return svg(mark(ring_of(p, v), LIGHT, INK, inner_of(p, v)) + body, w, h, P["title"]), w, h
+    m = tilted(mark(ring_of(p, v), LIGHT, INK, inner_of(p, v)), tilt)
+    if left:
+        body = f'<g transform="translate({-left:.2f} 0)">{m}{body}</g>'; w += -left
+    else:
+        body = m + body
+    return svg(body, w, h, P["title"]), w, h
 
 
-def icon(p, v):
+def icon(p, v, tilt=0):
     """Square icon (favicon / avatar): the mark centred in a rounded tile."""
     body = (f'<rect x="1" y="1" width="94" height="94" rx="20" fill="#ffffff" stroke="#e0e0e0" stroke-width="2"/>'
-            f'<g transform="translate(17.5 2.5)">{mark(ring_of(p, v), LIGHT, INK, inner_of(p, v))}</g>')
+            f'<g transform="translate(17.5 2.5)">{tilted(mark(ring_of(p, v), LIGHT, INK, inner_of(p, v)), tilt)}</g>')
     return svg(body, 96, 96, PROJECTS[p]["title"])
 
 
@@ -166,35 +188,43 @@ def inner_of(p, v):
 
 
 def panel(items, cols, gap=40, pad=24):
-    """Tile (svg, w, h) items into one SVG, cols per row, rows left-aligned; inner svgs are nested as-is."""
+    """Tile (svg, w, h) items into one SVG on a grid of cols columns; each logo is centred in its cell
+    (column width = widest logo in that column, row height = tallest in that row). Inner svgs are nested as-is."""
     rows = [items[i:i + cols] for i in range(0, len(items), cols)]
-    W = max(sum(w for _, w, _ in r) + gap * (len(r) - 1) for r in rows) + 2 * pad
+    cw = [max(r[c][1] for r in rows if c < len(r)) for c in range(cols)]
+    W = sum(cw) + gap * (cols - 1) + 2 * pad
     out, y = [], pad
     for r in rows:
-        rh, x = max(h for _, _, h in r), pad
-        for s, w, h in r:
+        rh = max(h for _, _, h in r)
+        x0 = pad + (sum(cw) + gap * (cols - 1) - sum(cw[:len(r)]) - gap * (len(r) - 1)) / 2  # centre a short last row
+        for c, (s, w, h) in enumerate(r):
+            x = x0 + sum(cw[:c]) + gap * c + (cw[c] - w) / 2
             inner = re.sub(r"<title>.*?</title>", "", s.strip())
-            out.append(inner.replace("<svg ", f'<svg x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h}" ', 1))
-            x += w + gap
+            out.append(inner.replace("<svg ", f'<svg x="{x:.1f}" y="{y + (rh - h) / 2:.1f}" width="{w:.1f}" height="{h}" ', 1))
         y += rh + gap
     H = y - gap + pad
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:.1f} {H}" width="{W:.0f}" height="{H}">'
             f'<rect width="{W:.1f}" height="{H}" fill="#ffffff"/>{"".join(out)}</svg>\n')
 
 
+TILTS = {"": 0, "_tilt": TILT}  # file suffix -> degrees
+
+
 def build():
     files = {}
-    for v in VARIANTS:
-        plain, tagged, icons = [], [], []
-        for p in PROJECTS:
-            plain.append(wordmark(p, v)); tagged.append(wordmark(p, v, True))
-            files[f"{v}_{p}.svg"], files[f"{v}_{p}_tagline.svg"] = plain[-1][0], tagged[-1][0]
-            files[f"{v}_{p}_icon.svg"] = icon(p, v)
-            icons.append((files[f"{v}_{p}_icon.svg"], 96, 96))
-        files[f"panel_{v}_row.svg"] = panel(plain, len(plain), gap=56)
-        files[f"panel_{v}_grid.svg"] = panel(tagged, 3, gap=56)
-        files[f"panel_{v}_icons.svg"] = panel(icons, len(icons), gap=24)
-    files["panel_all_rows.svg"] = panel([wordmark(p, v) for v in VARIANTS for p in PROJECTS], len(PROJECTS), gap=56)
+    for suf, t in TILTS.items():
+        for v in VARIANTS:
+            plain, tagged, icons = [], [], []
+            for p in PROJECTS:
+                plain.append(wordmark(p, v, tilt=t)); tagged.append(wordmark(p, v, True, tilt=t))
+                files[f"{v}_{p}{suf}.svg"], files[f"{v}_{p}_tagline{suf}.svg"] = plain[-1][0], tagged[-1][0]
+                files[f"{v}_{p}_icon{suf}.svg"] = icon(p, v, t)
+                icons.append((files[f"{v}_{p}_icon{suf}.svg"], 96, 96))
+            files[f"panel_{v}_row{suf}.svg"] = panel(plain, len(plain), gap=56)
+            files[f"panel_{v}_grid{suf}.svg"] = panel(tagged, 3, gap=56)
+            files[f"panel_{v}_icons{suf}.svg"] = panel(icons, len(icons), gap=24)
+        files[f"panel_all_rows{suf}.svg"] = panel([wordmark(p, v, tilt=t) for v in VARIANTS for p in PROJECTS],
+                                                  len(PROJECTS), gap=56)
     for n, s in files.items():
         open(os.path.join(HERE, n), "w").write(s)
     if shutil.which("rsvg-convert"):  # PNG copies of the panels (2x)
@@ -211,7 +241,9 @@ def page(files):
             f'<div class=cell><img class=wm src="{v}_{p}.svg" alt="{p}"><img class=tg src="{v}_{p}_tagline.svg" alt="{p}">'
             f'<div class=icons><img src="{v}_{p}_icon.svg" width=64><img src="{v}_{p}_icon.svg" width=32>'
             f'<img src="{v}_{p}_icon.svg" width=16></div></div>' for p in PROJECTS)
-        rows.append(f'<section id=opt-{v}><h2>Option {v}: {html.escape(name)}</h2><p>{html.escape(desc)} Panels: <a href=panel_{v}_row.png>row</a>, <a href=panel_{v}_grid.png>grid</a>, <a href=panel_{v}_icons.png>icons</a>.</p>'
+        tilt = "".join(f'<div class=cell><img class=tg src="{v}_{p}_tagline_tilt.svg" alt="{p}"><img src="{v}_{p}_icon_tilt.svg" width=48></div>' for p in PROJECTS)
+        rows.append(f'<section id=opt-{v}><h2>Option {v}: {html.escape(name)}</h2><p>{html.escape(desc)} Panels: <a href=panel_{v}_row.png>row</a>, <a href=panel_{v}_grid.png>grid</a>, <a href=panel_{v}_icons.png>icons</a>; tilted: <a href=panel_{v}_row_tilt.png>row</a>, <a href=panel_{v}_grid_tilt.png>grid</a>, <a href=panel_{v}_icons_tilt.png>icons</a>.</p>'
+                    f'<details><summary>Tilted i ({TILT} degrees)</summary><div class=grid>{tilt}</div></details>'
                     f'<div class=grid>{cells}</div>'
                     f'<div class="grid dark">{"".join(f"<div class=cell><img class=wm src={v}_{p}.svg></div>" for p in PROJECTS)}</div></section>')
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
@@ -231,8 +263,8 @@ the font of the original wordmark, at the same size and weight. Each option show
 and a square icon at 64, 32 and 16 px; the dark strip shows the wordmark on GitHub's dark background.
 Generated by <code>make_logos.py</code>.</p>
 <p><b>Panels</b> (all logos in one image, SVG and 2x PNG): per option <code>panel_X_row</code> (wordmarks in one row),
-<code>panel_X_grid</code> (with taglines, 3 per row) and <code>panel_X_icons</code>; <code>panel_all_rows</code> stacks every option.
-<a href="panel_all_rows.png">panel_all_rows.png</a></p>
+<code>panel_X_grid</code> (with taglines, 3 per row) and <code>panel_X_icons</code>; <code>panel_all_rows</code> stacks every option. Files ending in <code>_tilt</code> are the same with the lens-i tilted.
+<a href="panel_all_rows.png">panel_all_rows.png</a>, <a href="panel_all_rows_tilt.png">panel_all_rows_tilt.png</a></p>
 <div class=orig><p><b>Current logos</b></p><img src="../img/imodels_logo.svg"><img src="https://csinva.io/imodelsX/imodelsx_logo.svg"><img src="https://raw.githubusercontent.com/csinva/ilogs/main/docs/logo.svg"></div>
 {''.join(rows)}
 <h2>Notes</h2><ul>
