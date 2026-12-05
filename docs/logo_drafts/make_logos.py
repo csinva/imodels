@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Draft logos for imodels, imodelsX and ilogs in one shared style.
+"""Draft logos for imodels, imodelsX, agentic-imodels, ilogs and iWSP in one shared style.
 
 Everything is built from the current imodels logo (docs/img/imodels_logo.svg):
   * the mark (black "i" whose dot sits in a magnifying-glass ring, plus the grey crescent glare) is copied verbatim
   * all text is Comfortaa (the font of the original wordmark) converted to paths, so the SVGs need no font.
     Weight 600 at 69.5 px matches the original "models" path with pixel IoU 0.945.
 
-Writes one SVG per (variant, project) and index.html to compare them.
+Writes one SVG per (variant, project), panel_*.svg/.png with all logos in one image, and index.html to compare them.
 Run:  uv run --with fonttools python docs/logo_drafts/make_logos.py
 """
-import functools, html, os, re, urllib.request
+import functools, html, os, re, shutil, subprocess, urllib.request
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -26,6 +26,9 @@ X_RED = "#ff4d2f"    # imodelsX "X"
 LOG_BLUE = "#1e88e5" # ilogs accent (blue, as in the old ilogs logo)
 WOOD = "#8d6e63"     # alternative ilogs accent (Material Brown 400)
 WOOD_RING = "#bcaaa4"
+AGENT_GREEN = "#43a047"  # agentic-imodels accent (Material Green 600)
+WSP_PURPLE = "#7e57c2"   # iWSP accent (Material Deep Purple 400)
+PROMPT_TEAL = "#00897b"  # iprompt accent (Material Teal 600)
 
 # ---------- mark, copied from docs/img/imodels_logo.svg ----------
 ORIG = open(os.path.join(HERE, "..", "img", "imodels_logo.svg")).read()
@@ -92,74 +95,112 @@ def svg(body, w, h, title, bg=None):
             f"<title>{title}</title>{rect}{body}</svg>\n")
 
 
-def wordmark(name_parts, tag_parts=None, ring=RING, glare=LIGHT, ink=INK, inner=None, bg=None, title=""):
-    """Lens-i mark + name in Comfortaa; optional tagline centred under the name. Fixed height across projects."""
-    body, wname = runs(name_parts, X0, BASE, SIZE, WEIGHT)
-    w = X0 + wname + 6
-    h = 104  # room for the descender of "g" so every logo has the same height
-    if tag_parts:
-        tb, tw = runs(tag_parts, 0, 0, TAG_SIZE, TAG_WEIGHT)
+def wordmark(p, v, tagline=False):
+    """Lens-i mark + name in Comfortaa (+ optional tagline centred under it). Same height (104) for every project."""
+    P, acc = PROJECTS[p], accent(p, v)
+    tint = None if v == "C" else acc
+    x = X0 + P.get("dx", 0)
+    body, wname = runs([(t, tint if (k and tint) else GREY) for t, k in P["name"]], x, BASE, SIZE, WEIGHT)
+    w = x + wname + 6
+    if "eyebrow" in P:  # small word over the start of the name, right of the lens
+        eb, _ = runs([(P["eyebrow"], tint or GREY)], x + EYE_DX, EYE_BASE, EYE_SIZE, WEIGHT)
+        body += eb
+    h = 104  # room for the descender of "g"
+    if tagline:
+        t, key = P["tag"]
+        parts = [(t, GREY)]
+        if key and (v != "A" or p == "imodelsX"):
+            a, b = t.split(key, 1); parts = [(a, GREY), (key, acc), (b, GREY)]
+        tb, tw = runs(parts, 0, 0, TAG_SIZE, TAG_WEIGHT)
         tx = max(6, (w - tw) / 2)
         body += f'<g transform="translate({tx:.2f} {BASE + 42})">{tb}</g>'
         w, h = max(w, tw + 12), 138
-    return svg(mark(ring, glare, ink, inner) + body, w, h, title, bg)
+    return svg(mark(ring_of(p, v), LIGHT, INK, inner_of(p, v)) + body, w, h, P["title"]), w, h
 
 
-def icon(ring=RING, glare=LIGHT, inner=None, tile="#ffffff", edge="#e0e0e0", title=""):
+def icon(p, v):
     """Square icon (favicon / avatar): the mark centred in a rounded tile."""
-    body = (f'<rect x="1" y="1" width="94" height="94" rx="20" fill="{tile}" stroke="{edge}" stroke-width="2"/>'
-            f'<g transform="translate(17.5 2.5)">{mark(ring, glare, INK, inner)}</g>')
-    return svg(body, 96, 96, title)
+    body = (f'<rect x="1" y="1" width="94" height="94" rx="20" fill="#ffffff" stroke="#e0e0e0" stroke-width="2"/>'
+            f'<g transform="translate(17.5 2.5)">{mark(ring_of(p, v), LIGHT, INK, inner_of(p, v))}</g>')
+    return svg(body, 96, 96, PROJECTS[p]["title"])
 
 
-# ---------- projects and variants ----------
-NAMES = {"imodels": "models", "imodelsX": "models", "ilogs": "logs"}
-TAGS = {"imodels": "interpretable machine learning", "imodelsX": "interpretability for teXt",
-        "ilogs": "compression for agent logs"}
-
-
-def name_parts(p, accent):
-    """Name after the mark; accent colours the part that tells the project apart (None = all grey)."""
-    if p == "imodelsX":
-        return [("models", GREY), ("X", accent or GREY)]
-    return [(NAMES[p], accent if (accent and p == "ilogs") else GREY)]
-
-
-def tag_parts(p, accent):
-    t = TAGS[p]
-    key = {"imodelsX": "teXt", "ilogs": "logs"}.get(p)
-    if not key or not accent:
-        return [(t, GREY)]
-    a, b = t.split(key)
-    return [(a, GREY), (key, accent), (b, GREY)]
-
-
-ACC = {"A": {"imodels": None, "imodelsX": X_RED, "ilogs": None},
-       "B": {"imodels": None, "imodelsX": X_RED, "ilogs": LOG_BLUE},
-       "C": {"imodels": RING, "imodelsX": X_RED, "ilogs": LOG_BLUE},
-       "D": {"imodels": None, "imodelsX": X_RED, "ilogs": WOOD}}
+# ---------- projects ----------
+# name: [(text, is_accented)], tag: (tagline, word to colour), dx: extra gap after the lens (capitals hit the ring)
+EYE_SIZE, EYE_BASE, EYE_DX = 25, 38, 11  # "agentic" sits over "mo", between the lens and the d ascender
+PROJECTS = {
+    "imodels": dict(title="imodels", name=[("models", False)], tag=("interpretable machine learning", None),
+                    accent=None),
+    "imodelsX": dict(title="imodelsX", name=[("models", False), ("X", True)], tag=("interpretability for teXt", "teXt"),
+                     accent=X_RED),
+    "agentic-imodels": dict(title="agentic-imodels", name=[("models", False)], eyebrow="agentic",
+                            tag=("agent-interpretable data science", "agent"), accent=AGENT_GREEN),
+    "iprompt": dict(title="iprompt", name=[("prompt", True)], tag=("interpretable autoprompting", "prompt"),
+                    accent=PROMPT_TEAL),
+    "ilogs": dict(title="ilogs", name=[("logs", True)], tag=("compression for agent logs", "logs"), accent=LOG_BLUE),
+    "iWSP": dict(title="iWSP", name=[("WSP", True)], dx=9, tag=("interpretable weight-space programming", "weight-space"),
+                 accent=WSP_PURPLE),
+}
 VARIANTS = {
-    "A": ("Classic", "The imodels logo as is; ilogs just swaps the word. Only imodelsX keeps a colour (its orange X)."),
-    "B": ("Accent word", "Same as A, plus one accent per project on what tells it apart: orange X for imodelsX, blue \"logs\" for ilogs."),
-    "C": ("Tinted lens", "Text all grey; the lens ring carries each project's colour (blue grey, orange, blue)."),
+    "A": ("Classic", "The imodels logo as is; only imodelsX keeps a colour (its orange X). Other projects differ only in the word."),
+    "B": ("Accent word", "Same as A, plus one accent colour per project on the part that tells it apart: orange X, green \"agentic\", teal \"prompt\", blue \"logs\", purple \"WSP\"."),
+    "C": ("Tinted lens", "Text all grey; the lens ring carries each project's colour."),
     "D": ("Tree-ring lens", "Like B, but ilogs keeps its old log motif: growth rings around the i's dot inside the lens, wood brown accent."),
 }
+
+
+def accent(p, v):
+    if v == "A":
+        return X_RED if p == "imodelsX" else None
+    if v == "D" and p == "ilogs":
+        return WOOD
+    return PROJECTS[p]["accent"]
+
+
+def ring_of(p, v):
+    return (PROJECTS[p]["accent"] or RING) if v == "C" else RING
+
+
+def inner_of(p, v):
+    return "rings" if (v == "D" and p == "ilogs") else None
+
+
+def panel(items, cols, gap=40, pad=24):
+    """Tile (svg, w, h) items into one SVG, cols per row, rows left-aligned; inner svgs are nested as-is."""
+    rows = [items[i:i + cols] for i in range(0, len(items), cols)]
+    W = max(sum(w for _, w, _ in r) + gap * (len(r) - 1) for r in rows) + 2 * pad
+    out, y = [], pad
+    for r in rows:
+        rh, x = max(h for _, _, h in r), pad
+        for s, w, h in r:
+            inner = re.sub(r"<title>.*?</title>", "", s.strip())
+            out.append(inner.replace("<svg ", f'<svg x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h}" ', 1))
+            x += w + gap
+        y += rh + gap
+    H = y - gap + pad
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:.1f} {H}" width="{W:.0f}" height="{H}">'
+            f'<rect width="{W:.1f}" height="{H}" fill="#ffffff"/>{"".join(out)}</svg>\n')
 
 
 def build():
     files = {}
     for v in VARIANTS:
-        for p in NAMES:
-            acc = ACC[v][p]
-            ring = acc if v == "C" else RING
-            inner = "rings" if (v == "D" and p == "ilogs") else None
-            files[f"{v}_{p}.svg"] = wordmark(name_parts(p, None if v == "C" else acc), None, ring, LIGHT, INK, inner, title=p)
-            files[f"{v}_{p}_tagline.svg"] = wordmark(name_parts(p, None if v == "C" else acc),
-                                                     tag_parts(p, acc if v != "A" or p == "imodelsX" else None),
-                                                     ring, LIGHT, INK, inner, title=p)
-            files[f"{v}_{p}_icon.svg"] = icon(ring, LIGHT, inner, title=p)
+        plain, tagged, icons = [], [], []
+        for p in PROJECTS:
+            plain.append(wordmark(p, v)); tagged.append(wordmark(p, v, True))
+            files[f"{v}_{p}.svg"], files[f"{v}_{p}_tagline.svg"] = plain[-1][0], tagged[-1][0]
+            files[f"{v}_{p}_icon.svg"] = icon(p, v)
+            icons.append((files[f"{v}_{p}_icon.svg"], 96, 96))
+        files[f"panel_{v}_row.svg"] = panel(plain, len(plain), gap=56)
+        files[f"panel_{v}_grid.svg"] = panel(tagged, 3, gap=56)
+        files[f"panel_{v}_icons.svg"] = panel(icons, len(icons), gap=24)
+    files["panel_all_rows.svg"] = panel([wordmark(p, v) for v in VARIANTS for p in PROJECTS], len(PROJECTS), gap=56)
     for n, s in files.items():
         open(os.path.join(HERE, n), "w").write(s)
+    if shutil.which("rsvg-convert"):  # PNG copies of the panels (2x)
+        for n in files:
+            if n.startswith("panel_"):
+                subprocess.run(["rsvg-convert", "-z", "2", n, "-o", n[:-4] + ".png"], cwd=HERE, check=True)
     return files
 
 
@@ -169,10 +210,10 @@ def page(files):
         cells = "".join(
             f'<div class=cell><img class=wm src="{v}_{p}.svg" alt="{p}"><img class=tg src="{v}_{p}_tagline.svg" alt="{p}">'
             f'<div class=icons><img src="{v}_{p}_icon.svg" width=64><img src="{v}_{p}_icon.svg" width=32>'
-            f'<img src="{v}_{p}_icon.svg" width=16></div></div>' for p in NAMES)
-        rows.append(f'<section id=opt-{v}><h2>Option {v}: {html.escape(name)}</h2><p>{html.escape(desc)}</p>'
+            f'<img src="{v}_{p}_icon.svg" width=16></div></div>' for p in PROJECTS)
+        rows.append(f'<section id=opt-{v}><h2>Option {v}: {html.escape(name)}</h2><p>{html.escape(desc)} Panels: <a href=panel_{v}_row.png>row</a>, <a href=panel_{v}_grid.png>grid</a>, <a href=panel_{v}_icons.png>icons</a>.</p>'
                     f'<div class=grid>{cells}</div>'
-                    f'<div class="grid dark">{"".join(f"<div class=cell><img class=wm src={v}_{p}.svg></div>" for p in NAMES)}</div></section>')
+                    f'<div class="grid dark">{"".join(f"<div class=cell><img class=wm src={v}_{p}.svg></div>" for p in PROJECTS)}</div></section>')
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Logo drafts</title><style>
 body{{font:15px/1.5 system-ui,sans-serif;max-width:1150px;margin:24px auto;padding:0 16px;color:#222;background:#fff}}
@@ -184,11 +225,14 @@ h1{{font-size:1.5rem}} h2{{font-size:1.15rem;margin:2em 0 .2em}} p{{margin:.2em 
 .dark{{margin-top:8px}} .dark .cell{{background:#0d1117;border-color:#30363d;padding:10px}} .dark .wm{{height:40px}}
 .orig img{{height:48px;margin-right:28px}} @media(max-width:700px){{.grid{{grid-template-columns:1fr}}}}
 </style></head><body>
-<h1>Logo drafts: imodels, imodelsX, ilogs</h1>
+<h1>Logo drafts: imodels, imodelsX, agentic-imodels, iprompt, ilogs, iWSP</h1>
 <p>All drafts reuse the current imodels mark (black "i" with its dot in a magnifying-glass ring) and set every word in Comfortaa,
 the font of the original wordmark, at the same size and weight. Each option shows the wordmark, the wordmark with a tagline,
 and a square icon at 64, 32 and 16 px; the dark strip shows the wordmark on GitHub's dark background.
 Generated by <code>make_logos.py</code>.</p>
+<p><b>Panels</b> (all logos in one image, SVG and 2x PNG): per option <code>panel_X_row</code> (wordmarks in one row),
+<code>panel_X_grid</code> (with taglines, 3 per row) and <code>panel_X_icons</code>; <code>panel_all_rows</code> stacks every option.
+<a href="panel_all_rows.png">panel_all_rows.png</a></p>
 <div class=orig><p><b>Current logos</b></p><img src="../img/imodels_logo.svg"><img src="https://csinva.io/imodelsX/imodelsx_logo.svg"><img src="https://raw.githubusercontent.com/csinva/ilogs/main/docs/logo.svg"></div>
 {''.join(rows)}
 <h2>Notes</h2><ul>
