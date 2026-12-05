@@ -213,7 +213,20 @@ def test_fpskope_learns_rules_with_few_features():
 
 
 def test_imports_without_six():
-    """six is not a dependency, so imodels must import without it"""
-    script = 'import sys; sys.modules["six"] = None; import imodels'
+    """six is not a dependency of imodels, so imodels' own code must not import it.
+    Only imports made from imodels modules are blocked: third-party dependencies
+    (python-dateutil, used by pandas and matplotlib) still import six themselves."""
+    script = (
+        'import builtins\n'
+        '_import = builtins.__import__\n'
+        'def guarded(name, globals=None, *args, **kwargs):\n'
+        '    importer = (globals or {}).get("__name__", "")\n'
+        '    if name.split(".")[0] == "six" and importer.split(".")[0] == "imodels":\n'
+        '        raise ImportError(f"{importer} imports six, which is not a dependency")\n'
+        '    return _import(name, globals, *args, **kwargs)\n'
+        'builtins.__import__ = guarded\n'
+        'import imodels\n'
+        'import imodels.rule_set.skope_rules\n'
+    )
     out = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300)
     assert out.returncode == 0, out.stderr
