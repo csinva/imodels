@@ -120,7 +120,7 @@ def wordmark(p, v, tagline=False, tilt=0):
     body, wname = runs([(t, tint if (k and tint) else GREY) for t, k in P["name"]], x, BASE, SIZE, WEIGHT)
     w = x + wname + 6
     if "eyebrow" in P:  # small word over the start of the name, right of the lens
-        eb, _ = runs([(P["eyebrow"], tint or GREY)], x + EYE_DX, EYE_BASE, EYE_SIZE, WEIGHT)
+        eb, _ = runs([(P["eyebrow"], tint or GREY)], x + EYE_DX + 0.5 * right, EYE_BASE, EYE_SIZE, WEIGHT)
         body += eb
     h = 104  # room for the descender of "g"
     if tagline:
