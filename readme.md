@@ -1,5 +1,8 @@
 <p align="center">
-	<img align="center" width=60% src="https://csinva.io/imodels/img/imodels_logo.svg?sanitize=True&kill_cache=1"> </img>	 <br/>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://csinva.io/imodels/img/imodels_logo_dark.svg?v=2">
+  <img src="https://csinva.io/imodels/img/imodels_logo.svg?v=2" width="350" alt="imodels">
+</picture> <br/>
 	Python package for concise, transparent, and accurate predictive modeling. <br/>
 	All sklearn-compatible and easy to use. <br/>
 	<i> Check out our new packages! Interpretability in text: <a href="https://github.com/csinva/imodelsX">imodelsX</a>, interpretability tools for tabular data with agents: <a href="https://github.com/csinva/agentic-imodels">agentic-imodels</a> </i>
