@@ -230,3 +230,18 @@ def test_imports_without_six():
     )
     out = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300)
     assert out.returncode == 0, out.stderr
+
+
+def test_skope_precision_recall_min_range():
+    import pytest
+
+    rng = np.random.RandomState(0)
+    X = rng.randn(60, 3)
+    y = (X[:, 0] > 0).astype(int)
+
+    # precision/recall are proportions: values outside [0, 1] used to be
+    # silently accepted and simply selected no (or every) rule
+    for kwargs in ({"precision_min": 1.5}, {"precision_min": -0.5},
+                   {"recall_min": 2}, {"recall_min": -0.1}):
+        with pytest.raises(ValueError, match="must be in \\[0, 1\\]"):
+            SkopeRulesClassifier(random_state=0, **kwargs).fit(X, y)

@@ -286,6 +286,11 @@ class SkopeRulesClassifier(ClassifierMixin, RuleSet, BaseEstimator):
         if not isinstance(self.max_depth_duplication, int) and self.max_depth_duplication is not None:
             raise ValueError("max_depth_duplication should be an integer")
 
+        for name in ("precision_min", "recall_min"):
+            value = getattr(self, name)
+            if not (0. <= value <= 1.):
+                raise ValueError(f"{name} must be in [0, 1], got {value!r}")
+
         if not set(encoded_classes) == {0, 1}:
             warn(
                 "Found labels %s. This method assumes target class to be labeled as 1 and normal data to be labeled as "
