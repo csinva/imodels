@@ -131,3 +131,17 @@ def test_tree_generator_is_not_modified():
     unfitted = GradientBoostingClassifier(n_estimators=20, random_state=0)
     RuleFitClassifier(tree_generator=unfitted, random_state=0, cv=False).fit(X, y)
     assert not hasattr(unfitted, 'estimators_')
+
+
+def test_rulefit_invalid_params():
+    import pytest
+
+    X = np.random.RandomState(0).randn(60, 3)
+    y = (X[:, 0] > 0).astype(int)
+
+    # negative max_rules used to crash with a bare IndexError from
+    # score_linear; tree_size < 1 with numpy's "scale < 0"
+    with pytest.raises(ValueError, match="max_rules must be non-negative"):
+        RuleFitClassifier(max_rules=-1, random_state=0).fit(X, y)
+    with pytest.raises(ValueError, match="tree_size must be at least 1"):
+        RuleFitClassifier(tree_size=0, random_state=0).fit(X, y)
