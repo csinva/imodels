@@ -120,6 +120,13 @@ class RuleFit(BaseEstimator, TransformerMixin, RuleSet):
         """Fit and estimate linear combination of rule ensemble
 
         """
+        if self.max_rules is not None and self.max_rules < 0:
+            raise ValueError(
+                f"max_rules must be non-negative or None, got {self.max_rules}")
+        if self.tree_size < 1:
+            raise ValueError(
+                f"tree_size must be at least 1, got {self.tree_size}")
+
         # built here rather than in __init__ so that changing lin_trim_quantile
         # with set_params after construction still takes effect
         self.winsorizer = Winsorizer(trim_quantile=self.lin_trim_quantile)
