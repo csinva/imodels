@@ -12,7 +12,7 @@ import pandas as pd
 import scipy.sparse
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.tree._tree import Tree
+from sklearn.tree._tree import NODE_DTYPE
 from sklearn.utils.validation import check_array
 
 from imodels.tree.optimal_tree.solver import (HAVE_NUMBA, ST_LB, ST_UB, BinaryEncoder,
@@ -22,6 +22,7 @@ from imodels.util.arguments import (_finite_check_kwarg, check_fit_arguments,
                                     check_predict_X)
 from imodels.util.introspection import RuleInspectionMixin
 from imodels.util.numba_compile import notify_first_compile
+from imodels.util.sklearn_compat import _set_numeric_tree
 from imodels.tree.optimal_tree import solver as _solver_module
 
 NUMBA_HINT = (
@@ -406,8 +407,7 @@ class FastSmallTreeClassifier(RuleInspectionMixin, ClassifierMixin, BaseEstimato
 
         _, max_depth = add(tree, 0)
 
-        est = Tree(self.n_features_in_, np.array([K], dtype=np.intp), 1)
-        nodes = np.zeros(len(rows), dtype=est.__getstate__()["nodes"].dtype)
+        nodes = np.zeros(len(rows), dtype=NODE_DTYPE)
         values = np.zeros((len(rows), 1, K))
         node_proba = np.zeros((len(rows), K))
         for i, (left, right, feature, thr, dist, prediction) in enumerate(rows):
@@ -421,16 +421,13 @@ class FastSmallTreeClassifier(RuleInspectionMixin, ClassifierMixin, BaseEstimato
                 nodes[i]["missing_go_to_left"] = 1   # a missing value fails a rule: its false side
             values[i, 0] = _leaf_value(dist, costs, weights, prediction)
             node_proba[i] = freq
-        est.__setstate__({"max_depth": max_depth, "node_count": len(rows),
-                          "nodes": nodes, "values": values})
-
         clf = DecisionTreeClassifier()
-        clf.tree_ = est
         clf.classes_ = self.classes_
         clf.n_classes_ = K
         clf.n_outputs_ = 1
         clf.n_features_in_ = self.n_features_in_
         clf.max_features_ = self.n_features_in_
+        _set_numeric_tree(clf, np.array([K], dtype=np.intp), nodes, values, max_depth)
         if hasattr(self, "feature_names_in_"):
             clf.feature_names_in_ = self.feature_names_in_
         return clf, node_proba

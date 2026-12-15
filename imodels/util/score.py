@@ -7,11 +7,12 @@ try:
     from sklearn.utils._mask import indices_to_mask
 except:
     from sklearn.utils import indices_to_mask
-from sklearn.linear_model import Lasso, LogisticRegression
+from sklearn.linear_model import Lasso
 from sklearn.linear_model._coordinate_descent import _alpha_grid
 from sklearn.model_selection import cross_val_score
 
 from imodels.util.rule import Rule
+from imodels.util.sklearn_compat import _logistic_regression
 
 
 def score_precision_recall(X,
@@ -113,8 +114,8 @@ def score_linear(X, y, rules: List[str],
         lin_model = Lasso(alpha=final_alpha,
                           random_state=random_state, max_iter=2000)
     else:
-        lin_model = LogisticRegression(
-            penalty=penalty, C=(1 / final_alpha), solver='liblinear',
+        lin_model = _logistic_regression(
+            penalty=penalty, alpha=final_alpha, solver='liblinear',
             random_state=random_state, max_iter=200)
 
     lin_model.fit(X, y)
@@ -145,7 +146,6 @@ def get_best_alpha_under_max_rules(X, y, rules: List[str],
     if prediction_task == 'regression':
         alphas = _alpha_grid(X, y)
     elif prediction_task == 'classification':
-        # LogisticRegression accepts inverse of regularization
         alphas = np.flip(np.logspace(-4, 4, num=100, base=10))
 
     # alphas are sorted from highest to lowest regularization
@@ -155,8 +155,8 @@ def get_best_alpha_under_max_rules(X, y, rules: List[str],
             m = Lasso(alpha=alpha, random_state=random_state, max_iter=2000)
             cv_scoring = 'neg_mean_squared_error'
         else:
-            m = LogisticRegression(
-                penalty=penalty, C=(1 / alpha), solver='liblinear', random_state=random_state)
+            m = _logistic_regression(
+                penalty=penalty, alpha=alpha, solver='liblinear', random_state=random_state)
             cv_scoring = 'accuracy'
 
         m.fit(X, y)

@@ -6,10 +6,11 @@ from functools import partial
 import numpy as np
 import scipy as sp
 
-from sklearn.linear_model import RidgeCV, Ridge, \
-    LogisticRegression, HuberRegressor, Lasso
+from sklearn.linear_model import RidgeCV, Ridge, HuberRegressor, Lasso
 from sklearn.metrics import log_loss, mean_squared_error
 from scipy.special import softmax
+
+from imodels.util.sklearn_compat import _logistic_regression
 
 
 class PartialPredictionModelBase(ABC):
@@ -477,7 +478,7 @@ class LogisticClassifierPPM(GlmClassifierPPM, PartialPredictionModelBase, ABC):
             r_doubledot = lambda a: 1
         elif penalty == 'l1':
             r_doubledot = None
-        super().__init__(LogisticRegression(penalty=penalty, max_iter=max_iter, **kwargs),
+        super().__init__(_logistic_regression(penalty=penalty, max_iter=max_iter, **kwargs),
                          loo, alpha_grid,
                          inv_link_fn=sp.special.expit,
                          l_doubledot=lambda a, b: b * (1 - b),
