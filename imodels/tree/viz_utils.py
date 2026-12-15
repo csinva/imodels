@@ -1,12 +1,12 @@
 import numpy as np
-import pandas as pd
 
 from collections import namedtuple
 
-from sklearn import __version__
 from sklearn.base import ClassifierMixin, RegressorMixin
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
-from sklearn.tree._tree import Tree
+from sklearn.tree._tree import NODE_DTYPE
+
+from imodels.util.sklearn_compat import _set_numeric_tree
 
 TreeData = namedtuple('TreeData', 'left_child right_child feature threshold impurity n_node_samples weighted_n_node_samples missing_go_to_left')
 
@@ -71,12 +71,11 @@ def extract_sklearn_tree_from_figs(figs, tree_num, n_classes, with_leaf_predicti
 
     tree_data_namedtuple, value_sklearn_array = _extract_arrays_from_figs_tree(figs_tree)
 
-    # manipulate tree_data_namedtuple into the numpy array of tuples that sklearn expects for use with __setstate__()
-    df_tree_data = pd.DataFrame(tree_data_namedtuple._asdict())
-    tree_data_list_of_tuples = list(df_tree_data.itertuples(index=False, name=None))
-    _dtypes = np.dtype([('left_child', 'i8'), ('right_child', 'i8'), ('feature', 'i8'), ('threshold', 'f8'), ('impurity', 'f8'), ('n_node_samples', 'i8'), ('weighted_n_node_samples', 'f8'), ('missing_go_to_left', 'u1')])
-
-    tree_data_array = np.array(tree_data_list_of_tuples, dtype=_dtypes)
+    # Use sklearn's actual layout, including any fields added in newer versions.
+    tree_data_array = np.zeros(len(tree_data_namedtuple.feature), dtype=NODE_DTYPE)
+    for name, data in tree_data_namedtuple._asdict().items():
+        if name in NODE_DTYPE.names:
+            tree_data_array[name] = data
 
     # reshape value_sklearn_array to match the expected shape of (n_nodes,1,2) for values
     value_sklearns = value_sklearn_array.reshape(value_sklearn_array.shape[0], 1, value_sklearn_array.shape[1])
@@ -93,49 +92,17 @@ def extract_sklearn_tree_from_figs(figs, tree_num, n_classes, with_leaf_predicti
 
     max_depth = get_max_depth(figs_tree)
 
-    # get other variables needed for the sklearn.tree._tree.Tree constructor and __setstate__() calls
-    # n_samples = np.sum(figs_tree.value_sklearn)
-    node_count = len(tree_data_array)
-    features = np.array(tree_data_namedtuple.feature)
-    n_features = np.unique(features[np.where( 0 <= features )]).size
-    n_classes_array = np.array([n_classes], dtype=int)
-    n_outputs = 1
-
-    # make dict to pass to __setstate__()
-    _state = {'max_depth': max_depth,
-        'node_count': node_count,
-        'nodes': tree_data_array,
-        'values': value_sklearns,
-        'n_features_in_': figs.n_features_in_,
-        # WARNING this circumvents
-        # UserWarning: Trying to unpickle estimator DecisionTreeClassifier from version pre-0.18 when using version
-        # https://github.com/scikit-learn/scikit-learn/blob/53acd0fe52cb5d8c6f5a86a1fc1352809240b68d/sklearn/base.py#L279
-        '_sklearn_version': __version__,
-    }
-
-    tree = Tree(n_features=n_features, n_classes=n_classes_array, n_outputs=n_outputs)
-    # https://github.com/scikit-learn/scikit-learn/blob/3850935ea610b5231720fdf865c837aeff79ab1b/sklearn/tree/_tree.pyx#L677
-    tree.__setstate__(_state)
-
-    # add the tree_ for the dt __setstate__()
-    # note the trailing underscore also trips the sklearn_is_fitted protections
-    _state['tree_'] = tree
-    _state['classes_'] = np.arange(n_classes)
-    _state['n_outputs_'] = n_outputs
-
-    # construct sklearn object and __setstate__()
     if isinstance(figs, ClassifierMixin):
         dt = DecisionTreeClassifier(max_depth=max_depth)
+        dt.classes_ = np.arange(n_classes)
+        dt.n_classes_ = n_classes
     elif isinstance(figs, RegressorMixin):
         dt = DecisionTreeRegressor(max_depth=max_depth)
 
-    try:
-        dt.__setstate__(_state)
-    except Exception as e:
-        # chain the original error: what actually went wrong is the useful part
-        raise Exception(
-            f'Did not successfully run __setstate__() when translating to '
-            f'{type(dt)}, did sklearn update?') from e
+    dt.n_outputs_ = 1
+    dt.n_features_in_ = figs.n_features_in_
+    _set_numeric_tree(dt, np.array([n_classes], dtype=np.intp), tree_data_array,
+                      value_sklearns, max_depth)
 
     if not with_leaf_predictions:
         return dt

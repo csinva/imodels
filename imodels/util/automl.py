@@ -11,13 +11,14 @@ from imodels import (
     HSTreeRegressor,
 )
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
-from sklearn.linear_model import LogisticRegression, ElasticNet, Ridge
+from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import GridSearchCV
 import numpy as np
 from sklearn.pipeline import Pipeline
 from imodels.util.arguments import set_feature_names_in
 from sklearn.utils.validation import check_is_fitted
 from imodels.util.introspection import RuleInspectionMixin
+from imodels.util.sklearn_compat import _logistic_regression
 
 
 class AutoInterpretableModel(RuleInspectionMixin, BaseEstimator):
@@ -68,8 +69,9 @@ class AutoInterpretableModel(RuleInspectionMixin, BaseEstimator):
     PARAM_GRID_LINEAR_CLASSIFICATION = [
         {
             "est": [
-                LogisticRegression(
-                    solver="saga", penalty="elasticnet", max_iter=100, random_state=42)
+                _logistic_regression(
+                    penalty="elasticnet", l1_ratio=0.5, solver="saga",
+                    max_iter=100, random_state=42)
             ],
             "est__C": [0.1, 1, 10],
             "est__l1_ratio": [0, 0.5, 1],

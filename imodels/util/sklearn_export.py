@@ -44,7 +44,8 @@ def build_sklearn_tree(children_left, children_right, feature, threshold, value,
     """
     from sklearn import __version__
     from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
-    from sklearn.tree._tree import Tree
+    from sklearn.tree._tree import NODE_DTYPE
+    from imodels.util.sklearn_compat import _set_numeric_tree
 
     left = np.asarray(children_left, dtype=np.intp)
     right = np.asarray(children_right, dtype=np.intp)
@@ -68,8 +69,7 @@ def build_sklearn_tree(children_left, children_right, feature, threshold, value,
     else:
         n_outputs, n_classes = value.shape[1], np.ones(value.shape[1], dtype=np.intp)
         values = value.reshape(n, -1, 1)
-    tree = Tree(int(n_features_in), n_classes, n_outputs)
-    nodes = np.zeros(n, dtype=tree.__getstate__()["nodes"].dtype)
+    nodes = np.zeros(n, dtype=NODE_DTYPE)
     nodes["left_child"], nodes["right_child"] = left, right
     nodes["feature"] = np.where(left >= 0, np.asarray(feature), -2)
     nodes["threshold"] = np.where(left >= 0, np.asarray(threshold, dtype=float), -2.0)
@@ -79,14 +79,12 @@ def build_sklearn_tree(children_left, children_right, feature, threshold, value,
     nodes["weighted_n_node_samples"] = np.asarray(n_node_samples, dtype=float)
     if "missing_go_to_left" in nodes.dtype.names:
         nodes["missing_go_to_left"] = 0 if missing_go_to_left is None else np.asarray(missing_go_to_left)
-    tree.__setstate__({"max_depth": int(depth.max()), "node_count": n, "nodes": nodes,
-                       "values": np.ascontiguousarray(values)})
 
     est = DecisionTreeClassifier() if is_clf else DecisionTreeRegressor()
-    est.tree_ = tree
     est.n_outputs_ = n_outputs
     est.n_features_in_ = int(n_features_in)
     est.max_features_ = int(n_features_in)
+    _set_numeric_tree(est, n_classes, nodes, values, int(depth.max()))
     est._sklearn_version = __version__
     if is_clf:
         est.classes_ = np.asarray(classes)
