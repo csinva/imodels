@@ -410,16 +410,36 @@ class HSTreeClassifier(ClassifierMixin, HSTree):
         )
 
 
-def _get_cv_criterion(scorer):
+def _get_cv_criterion(scorer, classes=None):
     """Whether the best score is the highest or the lowest one.
 
     Probed on fixed data: a scorer's direction does not depend on the draw, and
     sampling here would advance the caller's global numpy random stream.
+    Classification metrics receive the observed labels and probability matrices,
+    matching the input passed to them while scoring the validation folds.
     """
-    y_true = np.tile([0, 1], 50)
+    # The default losses have known direction. In particular, avoid allocating
+    # a dense class-by-class probability matrix for the default log loss.
+    if scorer is log_loss or scorer is mean_squared_error:
+        return np.argmin
 
-    score_good = scorer(y_true, y_true)
-    score_bad = scorer(y_true, 1 - y_true)
+    if classes is None:
+        y_true = np.tile([0, 1], 50)
+        score_good = scorer(y_true, y_true)
+        score_bad = scorer(y_true, 1 - y_true)
+    else:
+        classes = np.asarray(classes)
+        class_indices = np.arange(max(100, len(classes))) % len(classes)
+        y_true = classes[class_indices]
+
+        def score_predictions(shift):
+            probabilities = np.zeros((len(y_true), len(classes)))
+            probabilities[np.arange(len(y_true)),
+                          (class_indices + shift) % len(classes)] = 1
+            return scorer(y_true, probabilities)
+
+        score_good = score_predictions(0)
+        score_bad = score_predictions(1)
 
     if score_good > score_bad:
         return np.argmax
@@ -480,6 +500,10 @@ class HSTreeClassifierCV(HSTreeClassifier):
         max_rules
             If estimator is None, then max_leaf_nodes is passed to the default decision tree
 
+        scoring: callable, optional
+            Metric called with true labels and the full predict_proba matrix.
+            Defaults to log_loss. A scoring callable passed to fit overrides this value.
+
         args, kwargs
             Note: args, kwargs are not used but left so that imodels-experiments can still pass redundant args.
         """
@@ -515,7 +539,9 @@ class HSTreeClassifierCV(HSTreeClassifier):
     def fit(self, X, y, *args, **kwargs):
         X_arr, y_arr = _as_arrays(X, y)
         self.scores_ = [[] for _ in self.reg_param_list]
-        scorer = kwargs.get("scoring", log_loss)
+        scorer = kwargs.pop("scoring", self.scoring)
+        if scorer is None:
+            scorer = log_loss
         kf = KFold(n_splits=self.cv)
         for train_index, test_index in progress_iter(
                 kf.split(X_arr), verbose=self.verbose, total=self.cv,
@@ -531,7 +557,7 @@ class HSTreeClassifierCV(HSTreeClassifier):
                 self.scores_[i].append(
                     scorer(y_out, est_hs.predict_proba(X_out)))
         self.scores_ = [np.mean(s) for s in self.scores_]
-        cv_criterion = _get_cv_criterion(scorer)
+        cv_criterion = _get_cv_criterion(scorer, classes=np.unique(y_arr))
         self.reg_param = np.asarray(self.reg_param_list)[cv_criterion(self.scores_)]
         return super().fit(X=X, y=y, *args, **kwargs)
 
@@ -597,6 +623,10 @@ class HSTreeRegressorCV(HSTreeRegressor):
         max_rules
             If estimator is None, then max_leaf_nodes is passed to the default decision tree
 
+        scoring: callable, optional
+            Metric called with true responses and predicted responses, in that order.
+            Defaults to mean_squared_error. A scoring callable passed to fit overrides this value.
+
         args, kwargs
             Note: args, kwargs are not used but left so that imodels-experiments can still pass redundant args.
         """
@@ -633,7 +663,9 @@ class HSTreeRegressorCV(HSTreeRegressor):
         X_arr, y_arr = _as_arrays(X, y)
         self.scores_ = [[] for _ in self.reg_param_list]
         kf = KFold(n_splits=self.cv)
-        scorer = kwargs.get("scoring", mean_squared_error)
+        scorer = kwargs.pop("scoring", self.scoring)
+        if scorer is None:
+            scorer = mean_squared_error
         for train_index, test_index in progress_iter(
                 kf.split(X_arr), verbose=self.verbose, total=self.cv,
                 desc='cross-validating'):
@@ -645,7 +677,7 @@ class HSTreeRegressorCV(HSTreeRegressor):
                 # shrinkage is post-hoc, so shrink a copy of the tree fitted
                 # above rather than refitting it for every reg_param
                 est_hs = HSTreeRegressor(deepcopy(base_est), reg_param)
-                self.scores_[i].append(scorer(est_hs.predict(X_out), y_out))
+                self.scores_[i].append(scorer(y_out, est_hs.predict(X_out)))
         self.scores_ = [np.mean(s) for s in self.scores_]
         cv_criterion = _get_cv_criterion(scorer)
         self.reg_param = np.asarray(self.reg_param_list)[cv_criterion(self.scores_)]
