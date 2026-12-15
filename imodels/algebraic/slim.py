@@ -12,6 +12,8 @@ from imodels.util.introspection import TextMixin
 from imodels.util.introspection import TextMixin
 import warnings
 
+from imodels.util.sklearn_compat import _logistic_regression
+
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from sklearn.linear_model import LinearRegression, Lasso, LogisticRegression
@@ -189,7 +191,7 @@ class SLIMClassifier(TextMixin, ClassifierMixin, BaseEstimator):
         return self
 
     def _fit_backup(self, X, y, sample_weight=None):
-        m = LogisticRegression(C=1 / self.alpha)
+        m = _logistic_regression(penalty='l2', alpha=self.alpha)
         m.fit(X, y, sample_weight=sample_weight)
         rounded = np.round(m.coef_).astype(int)
         _warn_if_rounding_collapsed(m.coef_, rounded)

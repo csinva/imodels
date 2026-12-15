@@ -7,16 +7,31 @@ from sklearn.ensemble._forest import (
     _generate_sample_indices,
     _generate_unsampled_indices,
 )
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
 from sklearn.tree._tree import Tree
 
 
 _LOGISTIC_PARAMS = signature(LogisticRegression).parameters
+_LOGISTIC_CV_PARAMS = signature(LogisticRegressionCV).parameters
+
+# sklearn 1.10 replaced the inverse strength C by alpha = 1 / C (same fit) and
+# deprecated the liblinear solver; newton-cd is its recommended replacement.
+LOGISTIC_USES_ALPHA = _LOGISTIC_PARAMS["C"].default == "deprecated"
+_LIBLINEAR_REPLACEMENT = "newton-cd"
 
 
 def _logistic_regression(penalty, **kwargs):
-    """Express the penalty and its strength in the installed sklearn API."""
-    if "alpha" in kwargs and "alpha" not in _LOGISTIC_PARAMS:
+    """Express the penalty and its strength in the installed sklearn API.
+
+    The strength may be given either as alpha or as C (= 1 / alpha); it is
+    passed on in whichever form the installed sklearn accepts.
+    """
+    if LOGISTIC_USES_ALPHA:
+        if "C" in kwargs:
+            kwargs["alpha"] = 1 / kwargs.pop("C")
+        if kwargs.get("solver") == "liblinear":
+            kwargs["solver"] = _LIBLINEAR_REPLACEMENT
+    elif "alpha" in kwargs:
         kwargs["C"] = 1 / kwargs.pop("alpha")
 
     # Before 1.8, l1_ratio defaulted to None and only applied to elastic net.
@@ -28,6 +43,35 @@ def _logistic_regression(penalty, **kwargs):
     elif penalty != "elasticnet" or "l1_ratio" not in kwargs:
         raise ValueError("Expected l1, l2 or elasticnet with an l1_ratio")
     return LogisticRegression(**kwargs)
+
+
+def _logistic_regression_cv(penalty, l1_ratio=0.5, **kwargs):
+    """LogisticRegressionCV with an l1, l2 or elasticnet penalty on any sklearn.
+
+    Scores folds by accuracy, the historical default (sklearn 1.11 changes it).
+    """
+    kwargs.setdefault("scoring", "accuracy")
+    if _LOGISTIC_CV_PARAMS.get("use_legacy_attributes") is not None and \
+            _LOGISTIC_CV_PARAMS["use_legacy_attributes"].default == "warn":
+        # sklearn 1.8 and 1.9: opt in to the attribute layout 1.10 made default
+        kwargs.setdefault("use_legacy_attributes", False)
+    ratio = {"l1": 1.0, "l2": 0.0, "elasticnet": l1_ratio}[penalty]
+    if penalty != "l2" and _LOGISTIC_CV_PARAMS["solver"].default != "auto":
+        kwargs.setdefault("solver", "saga")  # before 1.10 the default lbfgs is l2 only
+    if _LOGISTIC_PARAMS["l1_ratio"].default is None:
+        kwargs["penalty"] = penalty
+        if penalty == "elasticnet":
+            kwargs["l1_ratios"] = [ratio]
+    else:
+        kwargs["l1_ratios"] = (ratio,)
+    return LogisticRegressionCV(**kwargs)
+
+
+def _logistic_strength_grid(C_values):
+    """Grid-search key and values for a LogisticRegression strength given as C."""
+    if LOGISTIC_USES_ALPHA:
+        return "alpha", [1 / c for c in C_values]
+    return "C", list(C_values)
 
 
 def _set_numeric_tree(estimator, n_classes, nodes, values, max_depth):

@@ -1,7 +1,7 @@
 from copy import deepcopy
 import numpy as np
 from sklearn.base import BaseEstimator
-from sklearn.linear_model import ElasticNetCV, RidgeCV, LassoCV, LogisticRegressionCV
+from sklearn.linear_model import ElasticNetCV, RidgeCV, LassoCV
 from sklearn.utils.validation import check_is_fitted
 from sklearn.utils import check_array
 from sklearn.utils.multiclass import check_classification_targets
@@ -13,6 +13,7 @@ from imodels.util.transforms import CorrelationScreenTransformer
 
 from imodels.util.optional_deps import require_optional_dependency
 from imodels.util.progress import progress_iter
+from imodels.util.sklearn_compat import _logistic_regression_cv
 
 try:  # optional dependency, checked for by name when a model is initialized
     from interpret.glassbox import ExplainableBoostingClassifier, ExplainableBoostingRegressor
@@ -237,10 +238,9 @@ class MultiTaskGAM(BaseEstimator):
         # fit a linear model to the features
         if isinstance(self, ClassifierMixin):
             lin_model = {
-                'ridge': LogisticRegressionCV(penalty='l2'),
-                'elasticnet': LogisticRegressionCV(penalty='elasticnet'),
-                'lasso': LogisticRegressionCV(penalty='l1'),
+                'ridge': 'l2', 'elasticnet': 'elasticnet', 'lasso': 'l1',
             }[self.linear_penalty]
+            lin_model = _logistic_regression_cv(lin_model)
             if self.n_outputs_ > 1:
                 lin_model = MultiOutputClassifier(lin_model)
         else:

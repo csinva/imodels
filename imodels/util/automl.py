@@ -18,7 +18,9 @@ from sklearn.pipeline import Pipeline
 from imodels.util.arguments import set_feature_names_in
 from sklearn.utils.validation import check_is_fitted
 from imodels.util.introspection import RuleInspectionMixin
-from imodels.util.sklearn_compat import _logistic_regression
+from imodels.util.sklearn_compat import _logistic_regression, _logistic_strength_grid
+
+_LOGISTIC_STRENGTH_KEY, _LOGISTIC_STRENGTHS = _logistic_strength_grid([0.1, 1, 10])
 
 
 class AutoInterpretableModel(RuleInspectionMixin, BaseEstimator):
@@ -73,7 +75,7 @@ class AutoInterpretableModel(RuleInspectionMixin, BaseEstimator):
                     penalty="elasticnet", l1_ratio=0.5, solver="saga",
                     max_iter=100, random_state=42)
             ],
-            "est__C": [0.1, 1, 10],
+            "est__" + _LOGISTIC_STRENGTH_KEY: _LOGISTIC_STRENGTHS,
             "est__l1_ratio": [0, 0.5, 1],
         },
     ]
