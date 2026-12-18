@@ -45,6 +45,14 @@ class TestGRL(unittest.TestCase):
         self.m.fit(x, y, verbose=True)
         assert self.m.rules_[1]["val"] == 0
 
+    def test_invalid_max_depth_raises(self):
+        '''Negative/fractional depth used to silently mean unlimited'''
+        X = np.array([[0.0], [1.0], [2.0], [3.0]])
+        y = np.array([0, 0, 1, 1])
+        for max_depth in (0, -1, 2.5):
+            with self.assertRaisesRegex(ValueError, 'max_depth'):
+                GreedyRuleListClassifier(max_depth=max_depth).fit(X, y)
+
 def test_breast_cancer():
     np.random.seed(13)
     X, Y = sklearn.datasets.load_breast_cancer(as_frame=True, return_X_y=True)

@@ -94,3 +94,10 @@ def test_string_labels():
     model = FastFrugalTreeClassifier(max_depth=3).fit(X_train, labels)
     assert set(model.classes_) == {'benign', 'malignant'}
     assert set(np.unique(model.predict(X_test))) <= {'benign', 'malignant'}
+
+
+@pytest.mark.parametrize('max_depth', [0, -1, 2.5])
+def test_invalid_max_depth_raises(max_depth):
+    X_train, _, y_train, _ = _data()
+    with pytest.raises(ValueError, match='max_depth'):
+        FastFrugalTreeClassifier(max_depth=max_depth).fit(X_train, y_train)

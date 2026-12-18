@@ -12,6 +12,7 @@ from sklearn.utils.validation import check_array, check_is_fitted
 from sklearn.tree import DecisionTreeClassifier
 from imodels.rule_list.rule_list import RuleList
 from imodels.util.arguments import (check_binary_target, check_fit_arguments,
+                                    check_max_depth,
                                     check_predict_X, check_two_classes, decode_labels)
 
 
@@ -47,6 +48,7 @@ class GreedyRuleListClassifier(ClassifierMixin, RuleList, BaseEstimator):
         depth
             the depth of the current layer (used to recurse)
         """
+        check_max_depth(self.max_depth)
         check_binary_target(self, y)
         check_two_classes(self, y)
         X, y, feature_names = check_fit_arguments(self, X, y, feature_names)
