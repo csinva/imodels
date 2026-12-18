@@ -52,6 +52,19 @@ def check_fit_arguments(model, X, y, feature_names, multi_output=False, is_class
     return X, y, model.feature_names_
 
 
+def check_max_depth(max_depth):
+    """max_depth must be a positive integer.
+
+    A negative or fractional depth never equals the recursion depth in
+    the rule-list learners, so it silently meant "unlimited" instead of
+    raising; zero silently fit a majority-class stump.
+    """
+    if isinstance(max_depth, bool) or not isinstance(
+            max_depth, (int, np.integer)) or max_depth < 1:
+        raise ValueError(
+            f"max_depth must be a positive integer, got {max_depth!r}")
+
+
 def check_binary_target(model, y):
     """Raise if y has more than two classes, for models that only handle binary.
 
