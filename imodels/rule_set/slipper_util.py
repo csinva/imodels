@@ -253,7 +253,7 @@ class SlipperBaseEstimator(ClassifierMixin, BaseEstimator):
         # a rule either fires or it doesn't, so the two columns are the
         # complementary probabilities; returning [0, prediction] instead left
         # rows that don't sum to 1, which corrupts the boosting weights
-        proba = np.asarray(self.predict(X), dtype=float).reshape(-1, 1)
+        proba = self._rule_predict(X, self.rule).reshape(-1, 1)
         return np.hstack([1 - proba, proba])
 
     def predict(self, X):
@@ -261,7 +261,8 @@ class SlipperBaseEstimator(ClassifierMixin, BaseEstimator):
         external predict function that returns predictions
         using estimators rule
         """
-        return self._rule_predict(X, self.rule)
+        # the rule fires for the second class; fit encoded y, so map back to its labels
+        return self.classes_[self._rule_predict(X, self.rule).astype(int)]
 
     def fit(self, X, y, sample_weight=None, feature_names=None):
         """
