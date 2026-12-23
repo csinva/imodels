@@ -82,7 +82,8 @@ class SLIMRegressor(TextMixin, RegressorMixin, BaseEstimator):
             # set up the minimization problem
             residuals = X @ w - y
             if sample_weight is not None:
-                residuals = cp.multiply(sample_weight, residuals)
+                # sqrt because the residuals are squared below
+                residuals = cp.multiply(np.sqrt(sample_weight), residuals)
 
             mse = cp.sum_squares(residuals)
             l1_penalty = self.alpha * cp.norm(w, 1)
@@ -92,7 +93,8 @@ class SLIMRegressor(TextMixin, RegressorMixin, BaseEstimator):
             try:
                 # solve the problem using an appropriate solver
                 prob.solve()
-                self.model_.coef_ = w.value.astype(int)
+                # solvers return values like 2.9999999, which astype would truncate
+                self.model_.coef_ = np.round(w.value).astype(int)
                 self.model_.intercept_ = 0
 
             except SolverError:
@@ -175,7 +177,7 @@ class SLIMClassifier(TextMixin, ClassifierMixin, BaseEstimator):
             try:
                 # solve the problem using an appropriate solver
                 prob.solve()
-                self.model_.coef_ = np.array([w.value.astype(int)])
+                self.model_.coef_ = np.array([np.round(w.value).astype(int)])
                 self.model_.intercept_ = 0
 
             except SolverError:
