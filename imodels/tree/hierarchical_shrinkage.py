@@ -85,6 +85,9 @@ class HSTree(RuleInspectionMixin, BaseEstimator):
 
         max_leaf_nodes: int
             If estimator is None, then max_leaf_nodes is passed to the default decision tree
+
+        random_state: int
+            If given, set on the estimator. Otherwise the estimator keeps its own.
         """
         super().__init__()
         self.reg_param = reg_param
@@ -99,6 +102,7 @@ class HSTree(RuleInspectionMixin, BaseEstimator):
             self._shrink()
         if max_leaf_nodes is not None:
             self.estimator_.max_leaf_nodes = max_leaf_nodes
+        if random_state is not None:
             self.estimator_.random_state = random_state
 
 
@@ -486,6 +490,7 @@ class HSTreeClassifierCV(HSTreeClassifier):
         cv: int = 3,
         scoring=None,
         verbose: int = 0,
+        random_state: int = None,
         *args,
         **kwargs
     ):
@@ -504,12 +509,15 @@ class HSTreeClassifierCV(HSTreeClassifier):
             Metric called with true labels and the full predict_proba matrix.
             Defaults to log_loss. A scoring callable passed to fit overrides this value.
 
+        random_state: int
+            If given, set on the estimator. Otherwise the estimator keeps its own.
+
         args, kwargs
             Note: args, kwargs are not used but left so that imodels-experiments can still pass redundant args.
         """
         if estimator_ is None:
             estimator_ = DecisionTreeClassifier(max_leaf_nodes=max_leaf_nodes)
-        super().__init__(estimator_, reg_param=None)
+        super().__init__(estimator_, reg_param=None, random_state=random_state)
         # stored unmodified so that the estimator stays sklearn-cloneable
         self.reg_param_list = reg_param_list
         self.cv = cv
@@ -553,7 +561,8 @@ class HSTreeClassifierCV(HSTreeClassifier):
             for i, reg_param in enumerate(self.reg_param_list):
                 # shrinkage is post-hoc, so shrink a copy of the tree fitted
                 # above rather than refitting it for every reg_param
-                est_hs = HSTreeClassifier(deepcopy(base_est), reg_param)
+                est_hs = HSTreeClassifier(
+                    deepcopy(base_est), reg_param, self.shrinkage_scheme_)
                 self.scores_[i].append(
                     scorer(y_out, est_hs.predict_proba(X_out)))
         self.scores_ = [np.mean(s) for s in self.scores_]
@@ -609,6 +618,7 @@ class HSTreeRegressorCV(HSTreeRegressor):
         cv: int = 3,
         scoring=None,
         verbose: int = 0,
+        random_state: int = None,
         *args,
         **kwargs
     ):
@@ -627,12 +637,15 @@ class HSTreeRegressorCV(HSTreeRegressor):
             Metric called with true responses and predicted responses, in that order.
             Defaults to mean_squared_error. A scoring callable passed to fit overrides this value.
 
+        random_state: int
+            If given, set on the estimator. Otherwise the estimator keeps its own.
+
         args, kwargs
             Note: args, kwargs are not used but left so that imodels-experiments can still pass redundant args.
         """
         if estimator_ is None:
             estimator_ = DecisionTreeRegressor(max_leaf_nodes=max_leaf_nodes)
-        super().__init__(estimator_, reg_param=None)
+        super().__init__(estimator_, reg_param=None, random_state=random_state)
         # stored unmodified so that the estimator stays sklearn-cloneable
         self.reg_param_list = reg_param_list
         self.cv = cv
@@ -676,7 +689,8 @@ class HSTreeRegressorCV(HSTreeRegressor):
             for i, reg_param in enumerate(self.reg_param_list):
                 # shrinkage is post-hoc, so shrink a copy of the tree fitted
                 # above rather than refitting it for every reg_param
-                est_hs = HSTreeRegressor(deepcopy(base_est), reg_param)
+                est_hs = HSTreeRegressor(
+                    deepcopy(base_est), reg_param, self.shrinkage_scheme_)
                 self.scores_[i].append(scorer(y_out, est_hs.predict(X_out)))
         self.scores_ = [np.mean(s) for s in self.scores_]
         cv_criterion = _get_cv_criterion(scorer)
