@@ -55,3 +55,36 @@ def test_no_warning_when_coefficients_survive():
     assert not any('Rounding coefficients to integers' in str(w.message)
                    for w in caught)
     assert np.count_nonzero(model.model_.coef_) > 0
+
+
+def _patch_solver(monkeypatch, solution):
+    """Make cvxpy return `solution`, since integer solvers are optional"""
+    cp = pytest.importorskip('cvxpy')
+    problems = []
+
+    def solve(self, *args, **kwargs):
+        self.variables()[0].save_value(np.array(solution))
+        problems.append(self)
+
+    monkeypatch.setattr(cp.Problem, 'solve', solve)
+    return problems
+
+
+@pytest.mark.parametrize('cls', [SLIMRegressor, SLIMClassifier])
+def test_solver_solution_is_rounded_not_truncated(monkeypatch, cls):
+    """Solvers return integers only up to a tolerance"""
+    _patch_solver(monkeypatch, [2.999999998, -2.999999998, 1e-9])
+    X = np.random.RandomState(0).randn(20, 3)
+    model = cls().fit(X, (X[:, 0] > 0).astype(int))
+    np.testing.assert_array_equal(np.ravel(model.model_.coef_), [3, -3, 0])
+
+
+def test_regressor_weights_are_not_squared(monkeypatch):
+    """A weight of 3 counts a squared residual three times, not nine"""
+    coef = np.array([2., -1.])
+    problems = _patch_solver(monkeypatch, coef)
+    rng = np.random.RandomState(0)
+    X, y, weights = rng.randn(20, 2), rng.randn(20), rng.randint(1, 5, 20)
+    SLIMRegressor(alpha=0).fit(X, y, sample_weight=weights)
+    expected = np.sum(weights * (X @ coef - y) ** 2)
+    assert problems[0].objective.value == pytest.approx(expected)
