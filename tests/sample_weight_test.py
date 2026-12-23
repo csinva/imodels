@@ -107,3 +107,34 @@ def test_zero_weight_samples_do_not_count_toward_a_rule():
     precision, recall = _eval_rule_perf('a > 0', X, y,
                                         np.array([0.0, 0.0, 1.0, 1.0]))
     assert (precision, recall) == (0, 0)  # both positives were weighted out
+
+
+def _tao_data():
+    rng = np.random.RandomState(0)
+    X = rng.randn(150, 3)
+    y = 2 * X[:, 0] + (X[:, 1] > 0) + rng.randn(150)
+    return X, y, rng.randint(1, 20, 150)
+
+
+def test_tao_regressor_leaves_use_sample_weight():
+    """TAO reset each leaf to the unweighted mean of its samples"""
+    X, y, weight = _tao_data()
+    model = imodels.TaoTreeRegressor().fit(X, y, sample_weight=weight)
+    leaves = model.model.apply(X)
+    expected = [np.average(y[leaves == leaf], weights=weight[leaves == leaf])
+                for leaf in leaves]
+    np.testing.assert_allclose(model.predict(X), expected)
+
+
+@pytest.mark.parametrize('dtype', [int, float])
+@pytest.mark.parametrize('model_type', [
+    imodels.TaoTreeRegressor, imodels.TaoTreeClassifier])
+def test_tao_weight_errors_leaves_sample_weight_unchanged(model_type, dtype):
+    """The errors were multiplied into the caller's array, and failed on ints"""
+    X, y, weight = _tao_data()
+    if model_type is imodels.TaoTreeClassifier:
+        y = (y > 0).astype(int)
+    weight = weight.astype(dtype)
+    original = weight.copy()
+    model_type(weight_errors=True).fit(X, y, sample_weight=weight)
+    np.testing.assert_array_equal(weight, original)

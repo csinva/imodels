@@ -234,7 +234,9 @@ class TaoTree(RuleInspectionMixin, BaseEstimator):
             if children_left[node_id] == children_right[node_id]:  # is leaf node
                 if isinstance(self, RegressorMixin) and X_node.shape[0] >= self.min_leaf_samples_tao:
                     # old_score = self.model.score(X, y)
-                    value[node_id] = np.mean(y_node)
+                    if np.sum(sample_weight_node) > 0:
+                        value[node_id] = np.average(
+                            y_node, weights=sample_weight_node)
                     """
                     new_score = self.model.score(X, y)
                     if new_score > old_score:
@@ -301,7 +303,8 @@ class TaoTree(RuleInspectionMixin, BaseEstimator):
             # if self.prediction_task == 'regression':
             # weight by the difference in error ###############################################################
             if self.weight_errors:
-                sample_weight_node *= np.abs(
+                # not in place: at the root this is the caller's array
+                sample_weight_node = sample_weight_node * np.abs(
                     y_node_absolute_errors[:, 1] - y_node_absolute_errors[:, 0])
             sample_weight_node_target = sample_weight_node[idxs_relevant]
             X_node = X_node[idxs_relevant]
