@@ -7,21 +7,19 @@ import warnings
 from bisect import bisect_left
 from collections import defaultdict
 from copy import deepcopy
-from itertools import combinations
-from random import sample
 
 import numpy as np
 import pandas as pd
 from mlxtend.frequent_patterns import fpgrowth
-from numpy.random import random
 from scipy.sparse import csc_matrix
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.utils import check_random_state
 from sklearn.utils.validation import check_is_fitted
 
 from imodels.rule_set.rule_set import RuleSet
 from imodels.util.progress import progress_iter
-from imodels.util.arguments import check_fit_arguments, check_two_classes
+from imodels.util.arguments import check_fit_arguments, check_two_classes, decode_labels
 
 
 class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
@@ -61,7 +59,9 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
         alpha_l
         beta_l
         discretization_method
-            discretization method
+            how candidate rules are generated: 'randomforest', or 'fpgrowth' (used if maxlen <= 3)
+        random_state
+            seed or RandomState for the rule generation and the simulated annealing
         '''
         self.n_rules = n_rules
         self.supp = supp
@@ -79,7 +79,7 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
 
         self.alpha_l = alpha_l
         self.beta_l = beta_l
-        self.random_state = 0
+        self.random_state = random_state
 
     def fit(self, X, y, feature_names: list = None, init=[], verbose=False):
         '''
@@ -101,7 +101,7 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
 
         X, y, feature_names = check_fit_arguments(self, X, y, feature_names)
         check_two_classes(self, y)
-        np.random.seed(self.random_state)
+        rng = check_random_state(self.random_state)
 
         # convert to pandas DataFrame
         X = pd.DataFrame(X, columns=feature_names)
@@ -122,14 +122,14 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
                 print('No or wrong input for alpha_l and beta_l - the model will use default parameters.')
             self.C = [1.0 / self.maxlen] * self.maxlen
             self.C.insert(0, -1)
-            self.alpha_l = [10] * (self.maxlen + 1)
-            self.beta_l = [10 * self.pattern_space[i] / self.C[i] for i in range(self.maxlen + 1)]
+            self.alpha_l_ = [10] * (self.maxlen + 1)
+            self.beta_l_ = [10 * self.pattern_space[i] / self.C[i] for i in range(self.maxlen + 1)]
         else:
-            self.alpha_l = [1] + list(self.alpha_l)
-            self.beta_l = [1] + list(self.beta_l)
+            self.alpha_l_ = [1] + list(self.alpha_l)
+            self.beta_l_ = [1] + list(self.beta_l)
 
         # setup
-        self._generate_rules(X, y, verbose)
+        self._generate_rules(X, y, verbose, rng)
         n_rules_current = len(self.rules_)
         self.rules_len_list = [len(rule) for rule in self.rules_]
         maps = defaultdict(list)
@@ -143,8 +143,8 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
                 rules_curr = init.copy()
             else:
                 assert n_rules_current > 1, f'Only {n_rules_current} potential rules found, change hyperparams to allow for more'
-                N = sample(range(1, min(8, n_rules_current), 1), 1)[0]
-                rules_curr = sample(range(n_rules_current), N)
+                N = rng.randint(1, min(8, n_rules_current))
+                rules_curr = rng.choice(n_rules_current, N, replace=False).tolist()
             rules_curr_norm = self._normalize(rules_curr)
             pt_curr = -100000000000
             maps[chain].append(
@@ -157,12 +157,13 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
                     p = np.array(range(1 + len(maps[chain])))
                     p = np.array(list(_accumulate(p)))
                     p = p / p[-1]
-                    index = _find_lt(p, random())
+                    index = _find_lt(p, rng.random_sample())
                     rules_curr = maps[chain][index][2].copy()
                     rules_curr_norm = maps[chain][index][2].copy()
 
                 # propose new rules
-                rules_new, rules_norm = self._propose(rules_curr.copy(), rules_curr_norm.copy(), self.q, y)
+                rules_new, rules_norm = self._propose(
+                    rules_curr.copy(), rules_curr_norm.copy(), self.q, y, rng)
 
                 # compute probability of new rules
                 cfmatrix, prob = self._compute_prob(rules_new, y)
@@ -184,7 +185,7 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
                         )
                         self._print_rules(rules_new)
                         print(rules_new)
-                if random() <= alpha:
+                if rng.random_sample() <= alpha:
                     rules_curr_norm, rules_curr, pt_curr = rules_norm.copy(), rules_new.copy(), pt_new
         pt_max = [sum(maps[chain][-1][1]) for chain in range(self.num_chains)]
         index = pt_max.index(max(pt_max))
@@ -204,7 +205,7 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
         for i, rule in enumerate(self.rules_):
             Z[i] = (np.sum(df[list(rule)], axis=1) == len(rule)).astype(int)
         Yhat = (np.sum(Z, axis=0) > 0).astype(int)
-        return Yhat
+        return decode_labels(self, Yhat)
 
     def predict_proba(self, X):
         raise Exception('BOA does not support predicted probabilities.')
@@ -218,17 +219,15 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
         tmp = [item + '_neg' for item in self.attr_names]
         self.attr_names.extend(tmp)
 
-        # set up pattern_space
+        # pattern_space[k] sums the product of the levels over all subsets of k attributes.
+        # Adding one attribute at a time avoids enumerating the subsets.
         self.pattern_space = np.zeros(self.maxlen + 1)
-        for k in range(1, self.maxlen + 1, 1):
-            for subset in combinations(self.attr_names, k):
-                tmp = 1
-                for i in subset:
-                    tmp = tmp * self.attr_level_num[i]
-                # print('subset', subset, 'tmp', tmp, 'k', k)
-                self.pattern_space[k] = self.pattern_space[k] + tmp
+        self.pattern_space[0] = 1
+        for item in self.attr_names:
+            self.pattern_space[1:] += self.pattern_space[:-1] * self.attr_level_num[item]
+        self.pattern_space[0] = 0
 
-    def _generate_rules(self, X, y, verbose):
+    def _generate_rules(self, X, y, verbose, rng):
         '''This function generates rules that satisfy supp and maxlen using fpgrowth, then it selects the top n_rules rules that make data have the biggest decrease in entropy.
         There are two ways to generate rules. fpgrowth can handle cases where the maxlen is small. If maxlen<=3, fpgrowth can generates rules much faster than randomforest.
         If maxlen is big, fpgrowth tends to generate too many rules that overflow the memory.
@@ -238,27 +237,25 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
         df.columns = [name.strip() + '_neg' for name in X.columns]
         df = pd.concat([X, df], axis=1)
         if self.discretization_method == 'fpgrowth' and self.maxlen <= 3:
-            itemMatrix = [[item for item in df.columns if row[item] == 1] for i, row in df.iterrows()]
-            pindex = np.where(y == 1)[0]
-            rules = fpgrowth([itemMatrix[i] for i in pindex], supp=self.supp, zmin=1, zmax=self.maxlen)
-            rules = [tuple(np.sort(rule[0])) for rule in rules]
-            rules = list(set(rules))
+            itemsets = fpgrowth(df[y == 1] == 1, min_support=self.supp / 100, use_colnames=True,
+                                max_len=self.maxlen)['itemsets']
+            rules = sorted(sorted(itemset) for itemset in itemsets)
         else:
             '''todo: replace this with imodels.RFDiscretizer
             '''
             rules = []
             for length in range(1, self.maxlen + 1, 1):
                 n_estimators = min(pow(df.shape[1], length), 4000)
-                clf = RandomForestClassifier(n_estimators=n_estimators, max_depth=length)
+                clf = RandomForestClassifier(n_estimators=n_estimators, max_depth=length, random_state=rng)
                 clf.fit(X, y)
                 for n in range(n_estimators):
                     rules.extend(_extract_rules(clf.estimators_[n], df.columns))
-            rules = [list(x) for x in set(tuple(x) for x in rules)]
+            # sorted, because the order of a set of strings changes between processes
+            rules = [list(x) for x in sorted(set(tuple(x) for x in rules))]
         self.rules_ = rules
 
         # select the top n_rules rules using secondary criteria, information gain
         self._screen_rules(df, y, verbose)  # updates self.rules_
-        self._set_pattern_space()
 
     def _screen_rules(self, df, y, verbose):
         '''Screening rules using information gain
@@ -308,7 +305,7 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
         self.rules_ = [self.rules_[i] for i in supp_select[select]]
         self.RMatrix = np.array(Z[:, supp_select[select]])
 
-    def _propose(self, rules_curr, rules_norm, q, y):
+    def _propose(self, rules_curr, rules_norm, q, y, rng):
         nRules = len(self.rules_)
         yhat = (np.sum(self.RMatrix[:, rules_curr], axis=1) > 0).astype(int)
         incorr = np.where(y != yhat)[0]
@@ -318,8 +315,8 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
             # BOA correctly classified all points but there could be redundant patterns, so cleaning is needed
             move = ['clean']
         else:
-            ex = sample(incorr.tolist(), 1)[0]
-            t = random()
+            ex = rng.choice(incorr)
+            t = rng.random_sample()
             if y[ex] == 1 or N == 1:
                 if t < 1.0 / 2 or N == 1:
                     move = ['add']  # action: add
@@ -332,11 +329,11 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
                     move = ['cut', 'add']  # action: replace
         if move[0] == 'cut':
             """ cut """
-            if random() < q:
+            if rng.random_sample() < q:
                 candidate = list(set(np.where(self.RMatrix[ex, :] == 1)[0]).intersection(rules_curr))
                 if len(candidate) == 0:
                     candidate = rules_curr
-                cut_rule = sample(candidate, 1)[0]
+                cut_rule = int(rng.choice(candidate))
             else:
                 p = []
                 all_sum = np.sum(self.RMatrix[:, rules_curr], axis=1)
@@ -349,10 +346,10 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
                 p = np.insert(p, 0, 0)
                 p = np.array(list(_accumulate(p)))
                 if p[-1] == 0:
-                    index = sample(range(len(rules_curr)), 1)[0]
+                    index = rng.randint(len(rules_curr))
                 else:
                     p = p / p[-1]
-                index = _find_lt(p, random())
+                index = _find_lt(p, rng.random_sample())
                 cut_rule = rules_curr[index]
             rules_curr.remove(cut_rule)
             rules_norm = self._normalize(rules_curr)
@@ -360,8 +357,8 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
 
         if len(move) > 0 and move[0] == 'add':
             """ add """
-            if random() < q:
-                add_rule = sample(range(nRules), 1)[0]
+            if rng.random_sample() < q:
+                add_rule = rng.randint(nRules)
             else:
                 Yhat_neg_index = list(np.where(np.sum(self.RMatrix[:, rules_curr], axis=1) < 1)[0])
                 mat = np.multiply(self.RMatrix[Yhat_neg_index, :].transpose(), y[Yhat_neg_index])
@@ -369,31 +366,27 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
                 FP = np.array((np.sum(self.RMatrix[Yhat_neg_index, :], axis=0) - TP))
                 p = (TP.astype(float) / (TP + FP + 1))
                 p[rules_curr] = 0
-                add_rule = sample(np.where(p == max(p))[0].tolist(), 1)[0]
+                add_rule = int(rng.choice(np.where(p == max(p))[0]))
             if add_rule not in rules_curr:
                 rules_curr.append(add_rule)
                 rules_norm = self._normalize(rules_curr)
 
         if len(move) > 0 and move[0] == 'clean':
-            remove = []
-            for i, rule in enumerate(rules_norm):
-                yhat = (np.sum(
-                    self.RMatrix[:, [rule for j, rule in enumerate(rules_norm) if (j != i and j not in remove)]],
-                    axis=1) > 0).astype(int)
-                TP, FP, TN, FN = _get_confusion_matrix(yhat, y)
-                if TP + FP == 0:
-                    remove.append(i)
-            for x in remove:
-                rules_norm.remove(x)
-            return rules_curr, rules_norm
+            # drop rules that only cover samples covered by the other rules
+            for rule in rules_curr.copy():
+                others = [r for r in rules_curr if r != rule]
+                if np.array_equal(np.sum(self.RMatrix[:, others], axis=1) > 0, y == 1):
+                    rules_curr = others
+            rules_norm = self._normalize(rules_curr)
         return rules_curr, rules_norm
 
     def _compute_prob(self, rules, y):
         Yhat = (np.sum(self.RMatrix[:, rules], axis=1) > 0).astype(int)
         TP, FP, TN, FN = _get_confusion_matrix(Yhat, y)
         Kn_count = list(np.bincount([self.rules_len_list[x] for x in rules], minlength=self.maxlen + 1))
-        prior_ChsRules = sum([_log_betabin(Kn_count[i], self.pattern_space[i], self.alpha_l[i], self.beta_l[i]) for i in
-                              range(1, len(Kn_count), 1)])
+        # lengths that no rule can have (more items than there are) do not contribute
+        prior_ChsRules = sum([_log_betabin(Kn_count[i], self.pattern_space[i], self.alpha_l_[i], self.beta_l_[i])
+                              for i in range(1, len(Kn_count), 1) if self.pattern_space[i] > 0])
         likelihood_1 = _log_betabin(TP, TP + FP, self.alpha_pos, self.beta_pos)
         likelihood_2 = _log_betabin(TN, FN + TN, self.alpha_neg, self.beta_neg)
         return [TP, FP, TN, FN], [prior_ChsRules, likelihood_1, likelihood_2]
