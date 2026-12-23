@@ -23,7 +23,7 @@ class GreedyRuleListClassifier(ClassifierMixin, RuleList, BaseEstimator):
         Parameters
         ----------
         max_depth
-            Maximum depth the list can achieve
+            Maximum depth the list can achieve (None for unlimited)
         class_weight: dict, 'balanced' or None
             Weights of the classes when choosing each split, keyed by the original
             labels; passed on to the sklearn stump that finds the split
@@ -48,7 +48,7 @@ class GreedyRuleListClassifier(ClassifierMixin, RuleList, BaseEstimator):
         depth
             the depth of the current layer (used to recurse)
         """
-        check_max_depth(self.max_depth)
+        check_max_depth(self.max_depth, allow_none=True)
         check_binary_target(self, y)
         check_two_classes(self, y)
         X, y, feature_names = check_fit_arguments(self, X, y, feature_names)

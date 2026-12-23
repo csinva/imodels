@@ -52,13 +52,15 @@ def check_fit_arguments(model, X, y, feature_names, multi_output=False, is_class
     return X, y, model.feature_names_
 
 
-def check_max_depth(max_depth):
-    """max_depth must be a positive integer.
+def check_max_depth(max_depth, allow_none=False):
+    """max_depth must be a positive integer (or None, meaning unlimited, if allow_none).
 
     A negative or fractional depth never equals the recursion depth in
     the rule-list learners, so it silently meant "unlimited" instead of
     raising; zero silently fit a majority-class stump.
     """
+    if max_depth is None and allow_none:
+        return
     if isinstance(max_depth, bool) or not isinstance(
             max_depth, (int, np.integer)) or max_depth < 1:
         raise ValueError(

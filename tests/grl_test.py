@@ -1,7 +1,7 @@
 import unittest
 
 import numpy as np
-from imodels.rule_list.greedy_rule_list import GreedyRuleListClassifier
+from imodels import GreedyRuleListClassifier, OneRClassifier
 import sklearn
 from sklearn.model_selection import train_test_split
 
@@ -52,6 +52,17 @@ class TestGRL(unittest.TestCase):
         for max_depth in (0, -1, 2.5):
             with self.assertRaisesRegex(ValueError, 'max_depth'):
                 GreedyRuleListClassifier(max_depth=max_depth).fit(X, y)
+
+    def test_max_depth_none_is_unlimited(self):
+        rng = np.random.RandomState(0)
+        X = rng.randn(100, 2)
+        y = (X[:, 0] + rng.randn(100) > 0).astype(int)
+        for cls in (GreedyRuleListClassifier, OneRClassifier):
+            unlimited = cls(max_depth=None).fit(X, y)
+            assert len(unlimited.rules_) > len(cls(max_depth=2).fit(X, y).rules_)
+            np.testing.assert_array_equal(
+                unlimited.predict(X), cls(max_depth=100).fit(X, y).predict(X))
+
 
 def test_breast_cancer():
     np.random.seed(13)
