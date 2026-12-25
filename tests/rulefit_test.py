@@ -1,9 +1,12 @@
 import numpy as np
+import pytest
+from scipy.special import expit
 from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.utils._testing import ignore_warnings
 
 from imodels.rule_set.rule_fit import RuleFitClassifier, RuleFitRegressor
+from imodels.util.sklearn_compat import _logistic_regression
 from imodels.util.transforms import FriedScale
 
 
@@ -145,3 +148,44 @@ def test_rulefit_invalid_params():
         RuleFitClassifier(max_rules=-1, random_state=0).fit(X, y)
     with pytest.raises(ValueError, match="tree_size must be at least 1"):
         RuleFitClassifier(tree_size=0, random_state=0).fit(X, y)
+
+
+def _imbalanced_data(n=2000):
+    """Labels drawn from a known logistic model, with roughly a third positives"""
+    rng = np.random.RandomState(0)
+    X = rng.randn(n, 3)
+    y = rng.binomial(1, expit(1.5 * X[:, 0] - X[:, 1] - 1))
+    return X, y
+
+
+@pytest.mark.parametrize('include_linear', [True, False])
+def test_predict_proba_matches_logistic_regression(include_linear):
+    """predict_proba should be that of the logistic regression fit on the terms
+
+    The model's log-odds f used to go through softmax([1 - f, f]), which is
+    sigmoid(2f - 1) rather than sigmoid(f).
+    """
+    X, y = _imbalanced_data()
+    model = RuleFitClassifier(n_estimators=10, max_rules=None, alpha=1.0,
+                              include_linear=include_linear, random_state=0)
+    model.fit(X, y)
+
+    # refit the final linear model directly on the same linear terms and rules
+    rules = model._extract_rules(X, y)
+    terms = model.transform(X, rules)
+    if include_linear:
+        terms = np.hstack([model.friedscale.scale(X), terms])
+    logistic = _logistic_regression(penalty='l1', alpha=1.0, solver='liblinear',
+                                    random_state=0, max_iter=200).fit(terms, y)
+
+    np.testing.assert_allclose(model.predict_proba(X), logistic.predict_proba(terms),
+                               atol=1e-6)
+    np.testing.assert_array_equal(model.predict(X), logistic.predict(terms))
+
+
+def test_predict_proba_is_calibrated_on_average():
+    """The mean predicted probability should be close to the rate of positives"""
+    X, y = _imbalanced_data()
+    model = RuleFitClassifier(n_estimators=10, max_rules=10, cv=False, random_state=0)
+    probs = model.fit(X, y).predict_proba(X)[:, 1]
+    assert abs(probs.mean() - y.mean()) < 0.02
