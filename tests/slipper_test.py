@@ -92,3 +92,129 @@ def test_base_estimator_works_without_sample_weight():
     X, y = _data()
     estimator = SlipperBaseEstimator(random_state=0).fit(X, y)
     assert np.mean(estimator.predict(X) == y) > 0.9
+
+
+def _noisy_data(positive_rate, n_samples=400):
+    rng = np.random.RandomState(1)
+    X = rng.randn(n_samples, 4)
+    score = X[:, 0] + X[:, 1] + 0.5 * rng.randn(n_samples)
+    return X, (score > np.quantile(score, 1 - positive_rate)).astype(int)
+
+
+def _covers(X, rule):
+    """Which samples meet all conditions of a rule, written independently"""
+    operators = {'>': np.greater, '<': np.less, '==': np.equal}
+    masks = [operators[c['operator']](X[:, c['feature']], c['pivot']) for c in rule]
+    return np.all(masks, axis=0) if masks else np.ones(len(X), dtype=bool)
+
+
+@pytest.mark.parametrize('positive_rate', [0.05, 0.2, 0.35, 0.65, 0.8, 0.95])
+def test_imbalanced_classes(positive_rate):
+    """The default rule could only vote for the second class
+
+    It won as soon as the first class was more common, and fit then failed with
+    "BaseClassifier in AdaBoostClassifier ensemble is worse than random".
+    """
+    X, y = _noisy_data(positive_rate)
+    model = SlipperClassifier(random_state=0).fit(X, y)
+    assert np.mean(model.predict(X) == y) > max(positive_rate, 1 - positive_rate)
+
+    # swapping the meaning of the classes must not make the task unsolvable either
+    model = SlipperClassifier(random_state=0).fit(X, 1 - y)
+    assert np.mean(model.predict(X) == 1 - y) > max(positive_rate, 1 - positive_rate)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_matches_the_algorithm_in_the_paper(weighted):
+    """Recompute figure 2 of the paper from the rules alone"""
+    X, y = _noisy_data(0.4)
+    n = len(y)
+    D = np.random.RandomState(2).randint(1, 5, n).astype(float) if weighted else np.ones(n)
+    model = SlipperClassifier(n_estimators=8, random_state=0).fit(
+        X, y, sample_weight=D if weighted else None)
+    assert len(model.estimators_) == 8
+
+    D = D / D.sum()
+    total = np.zeros(n)
+    for estimator, weight, error in zip(
+            model.estimators_, model.estimator_weights_, model.estimator_errors_):
+        covers = _covers(X, estimator.rule)
+        W_plus, W_minus = D[covers & (y == 1)].sum(), D[covers & (y == 0)].sum()
+        confidence = 0.5 * np.log((W_plus + 1 / (2 * n)) / (W_minus + 1 / (2 * n)))
+        assert np.isclose(weight, 2 * confidence)
+        assert np.isclose(error, 1 - (np.sqrt(W_plus) - np.sqrt(W_minus)) ** 2)
+        # only the default rule may vote against the second class
+        assert confidence > 0 or not estimator.rule
+        total += confidence * covers
+        D = D * np.exp(-confidence * covers * (2 * y - 1))
+        D /= D.sum()
+
+    np.testing.assert_allclose(model.decision_function(X), 2 * total, atol=1e-12)
+    np.testing.assert_array_equal(model.predict(X), total > 0)
+    np.testing.assert_allclose(model.predict_proba(X)[:, 1], 1 / (1 + np.exp(-2 * total)))
+
+
+def test_rules_are_learned_from_the_weights_of_their_own_samples():
+    """The weights were not split along with the samples
+
+    A rule was grown on a shuffled part of the data, but weighted with the first
+    entries of the unshuffled weights. Here all the weight is on samples that
+    follow feature 0, and the others follow feature 3 instead.
+    """
+    rng = np.random.RandomState(0)
+    X = rng.randn(400, 4)
+    trusted = np.arange(400) % 4 == 0
+    y = np.where(trusted, X[:, 0] > 0, X[:, 3] > 0).astype(int)
+    for seed in range(5):
+        estimator = SlipperBaseEstimator(random_state=seed).fit(
+            X, y, sample_weight=trusted.astype(float))
+        assert np.mean(estimator.predict(X)[trusted] == y[trusted]) > 0.85
+
+
+def test_rules_are_pruned():
+    """Pruning compared the grown rule with itself, so it never removed a condition"""
+    X, y = _noisy_data(0.4)
+    y = np.where(np.random.RandomState(3).rand(len(y)) < 0.2, 1 - y, y)
+
+    grown, pruned = [], []
+
+    class Recorder(SlipperBaseEstimator):
+        def _prune_rule(self, *args):
+            grown.append(args[-1])
+            pruned.append(super()._prune_rule(*args))
+            return pruned[-1]
+
+    for seed in range(10):
+        Recorder(random_state=seed).fit(X, y)
+    # only the last conditions are removed
+    assert all(g[:len(p)] == p for g, p in zip(grown, pruned))
+    assert sum(map(len, pruned)) < sum(map(len, grown))
+
+
+def test_base_estimator_refits_on_another_sample_size():
+    """The weights of the first fit were kept and used for the second one"""
+    X, y = _data()
+    estimator = SlipperBaseEstimator(random_state=0).fit(X[:100], y[:100])
+    estimator.fit(X, y)
+    fresh = SlipperBaseEstimator(random_state=0).fit(X, y)
+    assert estimator.rule == fresh.rule
+
+
+def test_staged_predictions_end_at_the_final_model():
+    X, y = _noisy_data(0.4)
+    model = SlipperClassifier(n_estimators=6, random_state=0).fit(X, y)
+    stages = list(model.staged_predict_proba(X))
+    assert len(stages) == 6
+    np.testing.assert_allclose(stages[-1], model.predict_proba(X))
+    np.testing.assert_array_equal(list(model.staged_predict(X))[-1], model.predict(X))
+
+
+def test_get_rules_lists_every_vote():
+    """The weights in get_rules() add up to the decision function"""
+    X, y = _noisy_data(0.2)
+    model = SlipperClassifier(random_state=0).fit(X, y)
+    rules = model.get_rules()
+    always = rules.loc[rules['rule'] == 'else', 'prediction'].sum()
+    nothing_holds = ~np.any([_covers(X, e.rule) for e in model.estimators_ if e.rule], axis=0)
+    assert nothing_holds.any()
+    np.testing.assert_allclose(model.decision_function(X)[nothing_holds], always)
