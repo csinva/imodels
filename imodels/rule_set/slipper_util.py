@@ -1,4 +1,6 @@
 
+import operator
+
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.utils import check_random_state
@@ -7,10 +9,22 @@ from sklearn.model_selection import train_test_split
 from imodels.util.arguments import check_fit_arguments
 
 
+OPERATORS = {'>': operator.gt, '<': operator.lt, '==': operator.eq}
+
+
 class SlipperBaseEstimator(ClassifierMixin, BaseEstimator):
     """ An estimator that supports building rules as described in
     A Simple, Fast, and Effective Rule Learner (1999). Intended to be used
-    as part of the SlipperRulesClassifier.
+    as part of the SlipperClassifier.
+
+    Attributes
+    ----------
+    rule : list of dict
+        The conditions of the rule. The default rule has none, so it holds for
+        every sample.
+    confidence_ : float
+        Vote of the rule for the second class, where it holds (C_R, equation 4
+        in the paper). Only the default rule can vote against the second class.
     """
 
     def __init__(self, random_state=None):
@@ -19,9 +33,8 @@ class SlipperBaseEstimator(ClassifierMixin, BaseEstimator):
         self.random_state = random_state
         self.Z = None
         self.rule = None
-        self.D = None
 
-    def _make_candidate(self, X, y, curr_rule, feat, A_c):
+    def _make_candidate(self, X, y, D, curr_rule, feat, A_c):
         """ Make candidate rules for grow routine to compare scores"""
 
         # make candidate rules
@@ -29,69 +42,45 @@ class SlipperBaseEstimator(ClassifierMixin, BaseEstimator):
         candidates = [
             x + [{
                 'feature': int(feat),
-                'operator': operator,
+                'operator': op,
                 'pivot': float(A_c)}]
-            for x, operator in zip(candidates, ['>', '<', '=='])
+            for x, op in zip(candidates, ['>', '<', '=='])
         ]
 
         # pick best condition
-        Zs = [self._grow_rule_obj(X, y, r) for r in candidates]
+        Zs = [self._grow_rule_obj(X, y, D, r) for r in candidates]
         return candidates[Zs.index(max(Zs))]
 
-    def _condition_classify(self, X, condition):
-        """
-        Helper function to make classifications for a condition
-        in a rule
-        """
-
-        logic = 'X[:, {}] {} {}'.format(
-            condition['feature'],
-            condition['operator'],
-            condition['pivot']
-        )
-
-        output = np.where(eval(logic))
-        return output[0]
+    def _rule_holds(self, X, rule):
+        """ return a mask of the samples that meet all conditions of the rule """
+        holds = np.ones(X.shape[0], dtype=bool)
+        for condition in rule:
+            holds &= OPERATORS[condition['operator']](
+                X[:, condition['feature']], condition['pivot'])
+        return holds
 
     def _rule_predict(self, X, rule):
-        """ return all indices for which the passed rule holds on X """
+        """ return 1 where the fitted rule votes for the second class, else 0 """
+        return (self._rule_holds(X, rule) & (self.confidence_ > 0)).astype(float)
 
-        preds = np.zeros(X.shape[0])
-        positive_cases = set(range(X.shape[0]))
+    def _get_design_matrices(self, X, y, D, rule):
+        """ total weight of the positive and negative samples the rule holds for """
+        holds = self._rule_holds(X, rule)
+        return np.sum(D[holds & (y == 1)]), np.sum(D[holds & (y == 0)])
 
-        for condition in rule:
-            outputs = set(list(self._condition_classify(X, condition)))
-            positive_cases = positive_cases.intersection(outputs)
-
-        preds[list(positive_cases)] = 1
-
-        return preds
-
-    def _get_design_matrices(self, X, y, rule):
-        """ produce design matrices used in most equations"""
-        preds = self._rule_predict(X, rule)
-
-        W_plus_idx = np.where((preds == 1) & (y == 1))
-        W_minus_idx = np.where((preds == 1) & (y == 0))
-
-        return np.sum(self.D[W_plus_idx]), np.sum(self.D[W_minus_idx])
-
-    def _grow_rule_obj(self, X, y, rule):
+    def _grow_rule_obj(self, X, y, D, rule):
         """ equation to maximize in growing rule
         equation 6 from Cohen & Singer (1999)
         """
-        W_plus, W_minus = self._get_design_matrices(X, y, rule)
-        # C_R = self._sample_weight(W_plus, W_minus)
+        W_plus, W_minus = self._get_design_matrices(X, y, D, rule)
         return np.sqrt(W_plus) - np.sqrt(W_minus)
 
-    def _sample_weight(self, plus, minus):
-        """ Calculate learner sample weight
-        in paper this is C_R, which is confidence of learner
-        """
-        return 0.5 * np.log((plus + (1 / (2 * len(self.D)))) /
-                            (minus + 1 / (2 * len(self.D))))
+    def _confidence(self, plus, minus, n_samples):
+        """ smoothed confidence of a rule (C_R), equation 4 from Cohen & Singer (1999) """
+        smoothing = 1 / (2 * n_samples)
+        return 0.5 * np.log((plus + smoothing) / (minus + smoothing))
 
-    def _grow_rule(self, X, y):
+    def _grow_rule(self, X, y, D):
         """ Starts with empty conjunction of conditions and
         greedily adds rules to maximize Z_tilde
         """
@@ -113,128 +102,71 @@ class SlipperBaseEstimator(ClassifierMixin, BaseEstimator):
                                            interpolation='midpoint')
                 # get a list of possible rules
                 feature_candidates = [
-                    self._make_candidate(X, y, curr_rule, feat, A_c)
+                    self._make_candidate(X, y, D, curr_rule, feat, A_c)
                     for A_c in pivots
                 ]
 
                 # get max Z_tilde and update candidate accordingly
-                tildes = [self._grow_rule_obj(X, y, r) for r in feature_candidates]
-                if max(tildes) > self._grow_rule_obj(X, y, candidate_rule):
+                tildes = [self._grow_rule_obj(X, y, D, r) for r in feature_candidates]
+                if max(tildes) > self._grow_rule_obj(X, y, D, candidate_rule):
                     candidate_rule = feature_candidates[
                         tildes.index(max(tildes))
                     ]
 
-            preds = self._rule_predict(X, candidate_rule)
-            negative_coverage = np.where((preds == y) & (y == 0))
-
-            if self._grow_rule_obj(X, y, curr_rule) >= self._grow_rule_obj(X, y, candidate_rule) or \
-                    len(negative_coverage) == 0:
+            if self._grow_rule_obj(X, y, D, curr_rule) >= self._grow_rule_obj(X, y, D, candidate_rule):
                 stop_condition = True
             else:
                 curr_rule = candidate_rule.copy()
 
         return curr_rule
 
-    def _prune_rule(self, X, y, rule):
-        """ Remove conditions from greedily built rule until
-        objective does not improve
+    def _prune_rule(self, X_grow, y_grow, D_grow, X_prune, y_prune, D_prune, rule):
+        """ Drop the last conditions of the rule that do not reduce the loss
+        on the prune set
         """
-        stop_condition = False
-        curr_rule = rule.copy()
+        n_samples = len(y_grow) + len(y_prune)
+        best_rule, best_loss = rule, np.inf
+        for n_conditions in range(len(rule), 0, -1):
+            candidate = rule[:n_conditions]
+            confidence = self._confidence(
+                *self._get_design_matrices(X_grow, y_grow, D_grow, candidate), n_samples)
+            loss = self._prune_rule_obj(X_prune, y_prune, D_prune, candidate, confidence)
+            if loss <= best_loss:  # prefer the shorter rule
+                best_rule, best_loss = candidate, loss
+        return best_rule
 
-        while not stop_condition:
-            candidate_rules = []
-
-            if len(curr_rule) == 1:
-                return curr_rule
-
-            candidate_rules = [
-                self._pop_condition(curr_rule, condition)
-                for condition in curr_rule
-            ]
-
-            prune_objs = [self._prune_rule_obj(X, y, rule) for x in candidate_rules]
-            best_prune = candidate_rules[
-                prune_objs.index(min(prune_objs))
-            ]
-
-            if self._prune_rule_obj(X, y, rule) > self._prune_rule_obj(X, y, rule):
-                curr_rule = best_prune.copy()
-            else:
-                stop_condition = True
-
-        return curr_rule
-
-    def _pop_condition(self, rule, condition):
-        """
-        Remove a condition from an existing Rule object
-        """
-        temp = rule.copy()
-        temp.remove(condition)
-        return temp
-
-    def _make_default_rule(self, X, y):
-        """
-        Make the default rule that is true for every observation
-        of data set. Without default rule a SlipperBaseEstimator would never
-        predict negative
-        """
-        default_rule = []
-        # drawn through random_state rather than the `random` module, which
-        # neither random_state nor np.random.seed can control
-        rng = check_random_state(self.random_state)
-        features = list(rng.choice(X.shape[1], size=rng.randint(2, 9)))
-
-        default_rule.append({
-            'feature': str(features[0]),
-            'operator': '>',
-            'pivot': str(min(X[:, features[0]]))
-        })
-
-        for i, x in enumerate(features):
-            if i % 2:
-                default_rule.append({
-                    'feature': x,
-                    'operator': '<',
-                    'pivot': str(max(X[:, x]))
-                })
-            else:
-                default_rule.append({
-                    'feature': x,
-                    'operator': '>',
-                    'pivot': str(min(X[:, x]))
-                })
-
-        return default_rule
-
-    def _prune_rule_obj(self, X, y, rule):
+    def _prune_rule_obj(self, X, y, D, rule, confidence):
         """
         objective function for prune rule routine
         eq 7 from Cohen & Singer (1999)
         """
+        V_plus, V_minus = self._get_design_matrices(X, y, D, rule)
+        return (1 - V_plus - V_minus) + V_plus * np.exp(-confidence) \
+               + V_minus * np.exp(confidence)
 
-        V_plus, V_minus = self._get_design_matrices(X, y, rule)
-        C_R = self._sample_weight(V_plus, V_minus)
-        return (1 - V_plus - V_minus) + V_plus * np.exp(-C_R) \
-               + V_minus * np.exp(C_R)
-
-    def _eq_5(self, X, y, rule):
+    def _eq_5(self, X, y, D, rule):
         """
         equation 5 from Cohen & Singer (1999)
         used to compare the learned rule with a default rule
         """
-        W_plus, W_minus = self._get_design_matrices(X, y, rule)
+        W_plus, W_minus = self._get_design_matrices(X, y, D, rule)
         return 1 - np.square(np.sqrt(W_plus) - np.sqrt(W_minus))
 
-    def _set_rule_or_default(self, X, y, learned_rule):
+    def _set_rule_or_default(self, X, y, D, learned_rule):
         """
         Compare output of eq 5 between learned rule and default rule
-        return rule that minimizes eq 5
+        and keep the rule that minimizes eq 5. The default rule has no
+        conditions, and it votes for the class with the larger weight. Without
+        it, no rule could vote for the first class.
         """
-
-        rules = [self._make_default_rule(X, y), learned_rule]
-        scores = [self._eq_5(X, y, rule) for rule in rules]
-        self.rule = rules[scores.index(min(scores))]
+        self.rule = learned_rule
+        # a learned rule may only vote for the second class
+        if self._grow_rule_obj(X, y, D, learned_rule) <= 0 \
+                or self._eq_5(X, y, D, []) <= self._eq_5(X, y, D, learned_rule):
+            self.rule = []
+        self.Z = self._eq_5(X, y, D, self.rule)
+        self.confidence_ = self._confidence(
+            *self._get_design_matrices(X, y, D, self.rule), len(y))
 
     def _make_feature_dict(self, num_features, features):
         """
@@ -268,20 +200,18 @@ class SlipperBaseEstimator(ClassifierMixin, BaseEstimator):
         Main loop for training
         """
         X, y, feature_names = check_fit_arguments(self, X, y, feature_names)
-        if sample_weight is not None:
-            self.D = sample_weight
-        elif self.D is None:
-            # uniform weights, so the estimator also works outside the ensemble
-            self.D = np.full(len(y), 1 / len(y))
+        # uniform weights by default, so the estimator also works outside the ensemble
+        D = np.ones(len(y)) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+        D = D / D.sum()
 
         rng = check_random_state(self.random_state)
-        X_grow, X_prune, y_grow, y_prune = \
-            train_test_split(X, y, test_size=0.33, random_state=rng)
+        X_grow, X_prune, y_grow, y_prune, D_grow, D_prune = \
+            train_test_split(X, y, D, test_size=0.33, random_state=rng)
 
         self._make_feature_dict(X.shape[1], feature_names)
 
-        rule = self._grow_rule(X_grow, y_grow)
-        rule = self._prune_rule(X_prune, y_prune, rule)
-        self._set_rule_or_default(X, y, rule)
+        rule = self._grow_rule(X_grow, y_grow, D_grow)
+        rule = self._prune_rule(X_grow, y_grow, D_grow, X_prune, y_prune, D_prune, rule)
+        self._set_rule_or_default(X, y, D, rule)
 
         return self
