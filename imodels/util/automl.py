@@ -12,7 +12,7 @@ from imodels import (
 )
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.linear_model import ElasticNet, Ridge
-from sklearn.model_selection import GridSearchCV
+from sklearn.model_selection import GridSearchCV, check_cv
 import numpy as np
 from sklearn.pipeline import Pipeline
 from imodels.util.arguments import set_feature_names_in
@@ -46,10 +46,12 @@ class AutoInterpretableModel(RuleInspectionMixin, BaseEstimator):
         set_feature_names_in(self, X)
         self.n_features_in_ = np.asarray(X).shape[1]
         if isinstance(self, ClassifierMixin):
-            scoring = "roc_auc"
             self.classes_ = np.unique(y)
+            scoring = "roc_auc" if len(self.classes_) <= 2 else "roc_auc_ovr"
         elif isinstance(self, RegressorMixin):
             scoring = "r2"
+        # GridSearchCV cannot tell from the placeholder that the folds need stratifying
+        cv = check_cv(cv, y, classifier=isinstance(self, ClassifierMixin))
         self.est_ = GridSearchCV(
             self.pipe_, self.param_grid, scoring=scoring, cv=cv, refit=self.refit,
             verbose=self.verbose)
@@ -122,25 +124,25 @@ class AutoInterpretableModel(RuleInspectionMixin, BaseEstimator):
 
     PARAM_GRID_DEFAULT_REGRESSION = [
         {
-            "est": [DecisionTreeRegressor()],
+            "est": [DecisionTreeRegressor(random_state=42)],
             "est__max_leaf_nodes": [2, 5, 10],
         },
         {
-            "est": [HSTreeRegressor()],
+            "est": [HSTreeRegressor(random_state=42)],
             "est__max_leaf_nodes": [5, 10],
         },
 
         {
-            "est": [RuleFitRegressor()],
+            "est": [RuleFitRegressor(random_state=42)],
             "est__max_rules": [10, 100],
             "est__n_estimators": [20],
         },
         {
-            "est": [TreeGAMRegressor()],
+            "est": [TreeGAMRegressor(random_state=42)],
             "est__n_boosting_rounds": [10, 100],
         },
         {
-            "est": [FIGSRegressor()],
+            "est": [FIGSRegressor(random_state=42)],
             "est__max_rules": [5, 10],
         },
     ] + PARAM_GRID_LINEAR_REGRESSION
