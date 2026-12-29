@@ -131,6 +131,8 @@ class _RandomForestPlus(BaseEstimator):
                 self._multi_class = True
                 self._y_encoder = OneHotEncoder()
                 y = self._y_encoder.fit_transform(y.reshape(-1, 1)).toarray()
+            else:
+                y = self._encode_binary(y)
         # fit model for each tree
         all_full_preds = []
         for tree_model in self.rf_model.estimators_:
@@ -170,17 +172,32 @@ class _RandomForestPlus(BaseEstimator):
 
         # compute prediction accuracy on internal sample split
         full_preds = np.nanmean(all_full_preds, axis=0)
+        # with few trees, some samples are never out-of-bag and have no prediction
+        has_pred = ~np.isnan(full_preds.reshape(n_samples, -1)).any(axis=1)
+        y_scored, preds_scored = y[has_pred], full_preds[has_pred]
         if self._task == "regression":
-            pred_score = r2_score(y, full_preds)
+            pred_score = r2_score(y_scored, preds_scored)
             pred_score_name = "r2"
         elif self._task == "classification":
             if full_preds.shape[1] == 2:
-                pred_score = roc_auc_score(y, full_preds[:, 1], multi_class="ovr")
+                pred_score = roc_auc_score(y_scored, preds_scored[:, 1], multi_class="ovr")
             else:
-                pred_score = roc_auc_score(y, full_preds, multi_class="ovr")
+                pred_score = roc_auc_score(y_scored, preds_scored, multi_class="ovr")
             pred_score_name = "auroc"
         self.prediction_score_ = pd.DataFrame({pred_score_name: [pred_score]})
         self._full_preds = full_preds
+        return self
+
+    def _encode_binary(self, y):
+        """Two class labels as 0 and 1, which the GLM formulas rely on"""
+        return np.searchsorted(self.rf_model.classes_, y) if y.ndim == 1 else y
+
+    def _columns_as_in_fit(self, X):
+        """X as an array, with the columns of a DataFrame in the order used in fit"""
+        if isinstance(X, pd.DataFrame) and self.feature_names_ is not None \
+                and list(X.columns) != self.feature_names_:
+            X = X.loc[:, self.feature_names_]
+        return check_array(X)
 
     def predict(self, X):
         """
@@ -197,17 +214,8 @@ class _RandomForestPlus(BaseEstimator):
             The predicted values
 
         """
-        X = check_array(X)
         check_is_fitted(self, "estimators_")
-        if isinstance(X, pd.DataFrame):
-            if self.feature_names_ is not None:
-                X_array = X.loc[:, self.feature_names_].values
-            else:
-                X_array = X.values
-        elif isinstance(X, np.ndarray):
-            X_array = X
-        else:
-            raise ValueError("Input X must be a pandas DataFrame or numpy array.")
+        X_array = self._columns_as_in_fit(X)
 
         if self._task == "regression":
             predictions = 0
@@ -238,21 +246,12 @@ class _RandomForestPlus(BaseEstimator):
             The predicted class probabilities.
 
         """
-        X = check_array(X)
         check_is_fitted(self, "estimators_")
         if not hasattr(self.estimators_[0], "predict_proba"):
             raise AttributeError("'{}' object has no attribute 'predict_proba'".format(
                 self.estimators_[0].__class__.__name__)
             )
-        if isinstance(X, pd.DataFrame):
-            if self.feature_names_ is not None:
-                X_array = X.loc[:, self.feature_names_].values
-            else:
-                X_array = X.values
-        elif isinstance(X, np.ndarray):
-            X_array = X
-        else:
-            raise ValueError("Input X must be a pandas DataFrame or numpy array.")
+        X_array = self._columns_as_in_fit(X)
 
         predictions = 0
         for estimator, transformer in zip(self.estimators_, self.transformers_):
@@ -334,6 +333,8 @@ class _RandomForestPlus(BaseEstimator):
             if isinstance(self.prediction_model, GlmClassifierPPM):
                 if self._multi_class:
                     y = self._y_encoder.transform(y.reshape(-1, 1)).toarray()
+                else:
+                    y = self._encode_binary(y)
             # compute MDI+ for forest
             mdi_plus_obj = ForestMDIPlus(estimators=self.estimators_,
                                          transformers=self.transformers_,
@@ -401,7 +402,7 @@ class _RandomForestPlus(BaseEstimator):
         return pred_func
 
 
-class RandomForestPlusRegressor(_RandomForestPlus, RegressorMixin):
+class RandomForestPlusRegressor(RegressorMixin, _RandomForestPlus):
     """
     The class object for the Random Forest Plus (RF+) regression estimator, which can
     be used as a prediction model or interpreted via generalized
@@ -410,7 +411,7 @@ class RandomForestPlusRegressor(_RandomForestPlus, RegressorMixin):
     ...
 
 
-class RandomForestPlusClassifier(_RandomForestPlus, ClassifierMixin):
+class RandomForestPlusClassifier(ClassifierMixin, _RandomForestPlus):
     """
     The class object for the Random Forest Plus (RF+) classification estimator, which can
     be used as a prediction model or interpreted via generalized
