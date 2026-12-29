@@ -15,8 +15,8 @@ import pandas as pd
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.model_selection import cross_val_score
 from sklearn.utils.validation import check_array, check_is_fitted
-from imodels.util.arguments import (check_fit_arguments, check_two_classes, check_predict_X, decode_labels,
-                                    explicit_get_params, explicit_set_params)
+from imodels.util.arguments import (check_binary_target, check_fit_arguments, check_two_classes, check_predict_X,
+                                    decode_labels, explicit_get_params, explicit_set_params)
 
 from ..c45_tree.c45_utils import decision, is_numeric_feature, gain, gain_ratio, get_best_split, \
     set_as_leaf_node
@@ -62,7 +62,7 @@ def shrink_node(node, reg_param, parent_val, parent_num, cum_sum, scheme, consta
 
     if is_leaf:
         if scheme == "leaf_based":
-            v = constant + (val - constant) / (1 + reg_param / node.n_obs)
+            v = constant + (val - constant) / (1 + reg_param / len(node.labels))
             node.nodeValue = v
         else:
             node.nodeValue = cum_sum
@@ -335,7 +335,7 @@ class C45TreeClassifier(RulesMixin, ClassifierMixin, BaseEstimator):
         return self.dom_.childNodes[0]
 
 
-class HSC45TreeClassifier(BaseEstimator):
+class HSC45TreeClassifier(ClassifierMixin, BaseEstimator):
     def __init__(self, estimator_: C45TreeClassifier, reg_param: float = 1, shrinkage_scheme_: str = 'node_based'):
         """
         Parameters
@@ -372,7 +372,8 @@ class HSC45TreeClassifier(BaseEstimator):
         self.estimator_.impute_nodes(X, y)
 
     def shrink_tree(self):
-        shrink_node(self.estimator_.root, self.reg_param, None, None, 0, self.shrinkage_scheme_, 0)
+        root = self.estimator_.root
+        shrink_node(root, self.reg_param, None, None, 0, self.shrinkage_scheme_, root.nodeValue)
 
     def predict_proba(self, X):
         return self.estimator_.predict_proba(X)
@@ -380,10 +381,13 @@ class HSC45TreeClassifier(BaseEstimator):
     def fit(self, *args, **kwargs):
         X = kwargs['X'] if "X" in kwargs else args[0]
         y = kwargs['y'] if "y" in kwargs else args[1]
-        if not hasattr(self.estimator_, "dom_"):
-            self.estimator_.fit(X, y)
-        self.impute_nodes(X, y)
+        check_binary_target(self, y)  # each leaf stores one probability
+        # fit a copy: shrinkage rewrites the tree in place
+        self.estimator_ = deepcopy(self.estimator_).fit(X, y)
+        self.classes_, y = np.unique(np.asarray(y), return_inverse=True)
+        self.impute_nodes(check_array(X), y)
         self.shrink_tree()
+        return self
 
     def predict(self, X):
         return self.estimator_.predict(X)
@@ -419,8 +423,8 @@ class HSC45TreeClassifierCV(HSC45TreeClassifier):
         self.scores_ = []
 
         for reg_param in self.reg_param_list:
-            est = HSC45TreeClassifier(copy.deepcopy(self.estimator_), reg_param)
+            est = HSC45TreeClassifier(copy.deepcopy(self.estimator_), reg_param, self.shrinkage_scheme_)
             cv_scores = cross_val_score(est, X, y, cv=self.cv, scoring=self.scoring)
             self.scores_.append(np.mean(cv_scores))
         self.reg_param = self.reg_param_list[np.argmax(self.scores_)]
-        super().fit(X=X, y=y)
+        return super().fit(X=X, y=y)

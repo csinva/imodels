@@ -161,5 +161,5 @@ def test_hs_c45_cv_is_clonable():
 
     X = np.random.RandomState(0).randn(60, 3)
     y = (X[:, 0] > 0).astype(int)
-    assert cloned.fit(X, y) is None or True     # fit returns None on this model
+    assert cloned.fit(X, y) is cloned
     assert cloned.predict(X).shape == (60,)
