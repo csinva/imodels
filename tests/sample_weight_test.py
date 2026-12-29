@@ -138,3 +138,24 @@ def test_tao_weight_errors_leaves_sample_weight_unchanged(model_type, dtype):
     original = weight.copy()
     model_type(weight_errors=True).fit(X, y, sample_weight=weight)
     np.testing.assert_array_equal(weight, original)
+
+
+@pytest.mark.parametrize('kwargs', [
+    {}, {'est_main_name': 'lasso'}, {'marginal_sign_constraint': True}])
+def test_marginal_shrinkage_ignores_zero_weight_rows(kwargs):
+    """The data was centered on its unweighted mean, which acts as the intercept"""
+    rng = np.random.RandomState(0)
+    X = rng.randn(300, 3)
+    y = X @ [2, -1, 0.5] + 10 + 0.3 * rng.randn(300)
+    weight = np.ones(300)
+    weight[::3] = 0
+    X[::3] += 5
+    y[::3] = 100
+    keep = weight > 0
+
+    model = imodels.MarginalShrinkageLinearRegressor(**kwargs)
+    model.fit(X, y, sample_weight=weight)
+    predictions = model.predict(X[keep])
+
+    assert np.mean(predictions) == pytest.approx(np.mean(y[keep]), abs=0.01)
+    assert np.sqrt(np.mean((predictions - y[keep]) ** 2)) < 0.35  # noise is 0.3
