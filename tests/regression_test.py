@@ -111,4 +111,5 @@ def test_marginal_shrinkage_single_feature():
     model = MarginalShrinkageLinearRegressor().fit(X, y)
     assert np.shape(model.coef_marginal_) == (1,)
     assert model.predict(X).shape == (200,)
+    assert model.predict(X[:1]).shape == (1,)
     assert np.mean((model.predict(X) - y) ** 2) < np.var(y)

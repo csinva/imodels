@@ -74,12 +74,13 @@ class MarginalShrinkageLinearModel(TextMixin, BaseEstimator):
             self.classes_, y = np.unique(y, return_inverse=True)
 
         # preprocess X and y
+        # the linear models have no intercept, so the weights must reach the centering too
         self.scalar_X_ = StandardScaler()
-        X = self.scalar_X_.fit_transform(X)
+        X = self.scalar_X_.fit_transform(X, sample_weight=sample_weight)
 
         if isinstance(self, RegressorMixin):
             self.scalar_y_ = StandardScaler()
-            y = self.scalar_y_.fit_transform(y.reshape(-1, 1)).squeeze()
+            y = self.scalar_y_.fit_transform(y.reshape(-1, 1), sample_weight=sample_weight).ravel()
 
         # fit marginal
         self.coef_marginal_ = self._fit_marginal(X, y, sample_weight)
@@ -188,7 +189,7 @@ class MarginalShrinkageLinearModel(TextMixin, BaseEstimator):
         check_predict_X(self, X)
         X = self.scalar_X_.transform(X)
         pred = self.est_main_.predict(X)
-        return self.scalar_y_.inverse_transform(pred.reshape(-1, 1)).squeeze()
+        return self.scalar_y_.inverse_transform(pred.reshape(-1, 1)).ravel()
 
 
 class MarginalShrinkageLinearRegressor(
