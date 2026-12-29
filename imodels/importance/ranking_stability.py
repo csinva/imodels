@@ -36,10 +36,10 @@ def _tauAP_b_ties(x, y):
     ry = rankdata(y, method="ordinal")
     p = rankdata(y, method="min")
     c_all = 0
-    not_top = np.argwhere(p != 1)
+    not_top = np.flatnonzero(p != 1)
     for i in not_top:
         c_above = 0
-        for j in np.argwhere(p < p[i]):
+        for j in np.flatnonzero(p < p[i]):
             sx = np.sign(rx[i] - rx[j])
             sy = np.sign(ry[i] - ry[j])
             if sx == sy:

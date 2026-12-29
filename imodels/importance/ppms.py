@@ -165,6 +165,9 @@ class GenericClassifierPPM(_GenericPPM, PartialPredictionModelBase, ABC):
     def predict_proba(self, X):
         return self.estimator.predict_proba(X)
 
+    def predict_full(self, blocked_data):
+        return self.predict_proba(blocked_data.get_all_data())
+
     def predict_partial_k(self, blocked_data, k, mode):
         modified_data = blocked_data.get_modified_data(k, mode)
         return self.predict_proba(modified_data)
@@ -440,16 +443,10 @@ class RidgeClassifierPPM(_RidgePPM, GlmClassifierPPM,
     """
 
     def predict_proba(self, X):
-        probs = softmax(self.predict(X))
-        if probs.ndim == 1:
-            probs = np.stack([1 - probs, probs], axis=1)
-        return probs
+        return _ridge_probs(self.predict(X))
 
     def predict_proba_loo(self, X):
-        probs = softmax(self.predict_loo(X))
-        if probs.ndim == 1:
-            probs = np.stack([1 - probs, probs], axis=1)
-        return probs
+        return _ridge_probs(self.predict_loo(X))
 
 
 class LogisticClassifierPPM(GlmClassifierPPM, PartialPredictionModelBase, ABC):
@@ -532,6 +529,14 @@ class LassoRegressorPPM(GlmRegressorPPM, PartialPredictionModelBase, ABC):
 
     def __init__(self, loo=True, alpha_grid=np.logspace(-2, 3, 25), **kwargs):
         super().__init__(Lasso(**kwargs), loo, alpha_grid, r_doubledot=None)
+
+
+def _ridge_probs(preds):
+    """Class probabilities from ridge regression on 0/1 (binary) or one-hot (multi-class) labels"""
+    if preds.ndim == 1:
+        probs = np.clip(preds, 0, 1)
+        return np.stack([1 - probs, probs], axis=1)
+    return softmax(preds, axis=1)
 
 
 def _trim_values(values, trim=None):

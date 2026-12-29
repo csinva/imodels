@@ -162,8 +162,11 @@ class ForestMDIPlus:
     def _fit_importance_scores(self, X, y):
         all_scores = []
         all_full_preds = []
+        tree_random_states = self.tree_random_states
+        if tree_random_states is None:
+            tree_random_states = [None] * len(self.estimators)
         for estimator, transformer, tree_random_state in \
-                zip(self.estimators, self.transformers, self.tree_random_states):
+                zip(self.estimators, self.transformers, tree_random_states):
             tree_mdi_plus = TreeMDIPlus(estimator=estimator,
                                         transformer=transformer,
                                         scoring_fns=self.scoring_fns,
@@ -181,13 +184,14 @@ class ForestMDIPlus:
             raise ValueError("Transformer representation was empty for all trees.")
         full_preds = np.nanmean(all_full_preds, axis=0)
         self._full_preds = full_preds
+        has_pred = ~np.isnan(full_preds.reshape(len(y), -1)).any(axis=1)
         scoring_fns = self.scoring_fns if isinstance(self.scoring_fns, dict) \
             else {"importance": self.scoring_fns}
         for fn_name, scoring_fn in scoring_fns.items():
             self.feature_importances_by_tree_[fn_name] = pd.concat([scores[fn_name] for scores in all_scores], axis=1)
             self.feature_importances_by_tree_[fn_name].columns = np.arange(len(all_scores))
             self.feature_importances_[fn_name] = np.mean(self.feature_importances_by_tree_[fn_name], axis=1)
-            self.prediction_score_[fn_name] = [scoring_fn(y[~np.isnan(full_preds)], full_preds[~np.isnan(full_preds)])]
+            self.prediction_score_[fn_name] = [scoring_fn(y[has_pred], full_preds[has_pred])]
         if list(scoring_fns.keys()) == ["importance"]:
             self.prediction_score_ = self.prediction_score_["importance"]
             self.feature_importances_by_tree_ = self.feature_importances_by_tree_["importance"]
@@ -257,7 +261,7 @@ class TreeMDIPlus:
         self.sample_split = sample_split
         self.tree_random_state = tree_random_state
         _validate_sample_split(self.sample_split, self.estimator, isinstance(self.estimator, PartialPredictionModelBase))
-        if self.sample_split in ["oob", "inbag"] and not self.tree_random_state:
+        if self.sample_split in ["oob", "inbag"] and self.tree_random_state is None:
             raise ValueError("Must specify tree_random_state to use 'oob' or 'inbag' sample_split.")
         self.mode = mode
         self.task = task

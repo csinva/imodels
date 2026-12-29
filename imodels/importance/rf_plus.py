@@ -465,4 +465,5 @@ def _neg_log_loss(y_true, y_pred):
     -------
     Scalar quantity, measuring the negative log-loss value.
     """
-    return -log_loss(y_true, y_pred)
+    # ridge predictions can be outside of [0, 1], which sklearn rejects
+    return -log_loss(y_true, np.clip(y_pred, 0, 1))
