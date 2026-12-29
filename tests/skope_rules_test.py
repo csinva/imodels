@@ -8,7 +8,7 @@ import warnings
 import numpy as np
 import pytest
 from numpy.testing import assert_array_equal, assert_no_warnings, assert_raises
-from sklearn.datasets import load_iris, make_blobs
+from sklearn.datasets import load_breast_cancer, load_iris, make_blobs
 from sklearn.metrics import accuracy_score
 from sklearn.model_selection import ParameterGrid
 from sklearn.utils import check_random_state
@@ -193,6 +193,20 @@ def test_learns_rules_with_few_features():
 
         assert len(model.rules_) > 0, f'no rules with {n_features} feature(s)'
         assert np.mean(model.predict(X) == y) > 0.9
+
+
+@pytest.mark.parametrize("weight", [1, 2.5])
+def test_equal_sample_weights_are_like_no_weights(weight):
+    X, y = load_breast_cancer(return_X_y=True)
+
+    def fit_rules(sample_weight):
+        clf = SkopeRulesClassifier(random_state=0, max_depth_duplication=1)
+        clf.fit(X, y, sample_weight=sample_weight)
+        return [rule.rule for rule in clf.rules_]
+
+    rules = fit_rules(np.full(len(y), weight))
+    assert rules
+    assert rules == fit_rules(None)
 
 
 def test_fpskope_learns_rules_with_few_features():
