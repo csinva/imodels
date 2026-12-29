@@ -2,6 +2,7 @@ import random
 from functools import partial
 
 import numpy as np
+import pytest
 from sklearn.ensemble import VotingRegressor, RandomForestClassifier, GradientBoostingClassifier
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
@@ -372,3 +373,20 @@ def test_complexity_of_an_ensemble_does_not_touch_it():
     assert model.complexity_ == sum(compute_tree_complexity(t.tree_)
                                     for t in model.estimator_.estimators_)
     assert np.allclose(predictions, model.predict_proba(X))
+
+
+@pytest.mark.parametrize('n_classes', [2, 3])
+def test_classifier_cv_accepts_sorted_labels(n_classes):
+    """Data sets often come sorted by class, like iris
+
+    The folds were consecutive rows, so some had a class that the others did
+    not, and log_loss raised an error.
+    """
+    from sklearn.datasets import load_iris
+    X, y = load_iris(return_X_y=True)
+    X, y = X[y < n_classes], y[y < n_classes]
+    names = np.array(['a', 'b', 'c'])
+
+    model = HSTreeClassifierCV().fit(X, names[y])
+    assert np.isfinite(model.scores_).all()
+    assert model.score(X, names[y]) > 0.9
