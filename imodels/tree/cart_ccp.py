@@ -207,6 +207,9 @@ class HSDecisionTreeCCPRegressorCV(HSTreeRegressor):
     def fit(self, X, y, sample_weight=None, *args, **kwargs):
         m = DecisionTreeCCPRegressor(self.estimator_, desired_complexity=self.desired_complexity)
         m.fit(X, y, sample_weight, *args, **kwargs)
+        # m prunes a copy of the estimator, so hand the alpha it found to the
+        # estimator that is shrunk below (HSTree.fit copies it before fitting)
+        self.estimator_ = deepcopy(self.estimator_).set_params(ccp_alpha=m.alpha)
         self.scores_ = []
         for reg_param in progress_iter(self.reg_param_list, verbose=self.verbose,
                                        desc='cross-validating'):
@@ -231,6 +234,9 @@ class HSDecisionTreeCCPClassifierCV(HSTreeClassifier):
     def fit(self, X, y, sample_weight=None, *args, **kwargs):
         m = DecisionTreeCCPClassifier(self.estimator_, desired_complexity=self.desired_complexity)
         m.fit(X, y, sample_weight, *args, **kwargs)
+        # m prunes a copy of the estimator, so hand the alpha it found to the
+        # estimator that is shrunk below (HSTree.fit copies it before fitting)
+        self.estimator_ = deepcopy(self.estimator_).set_params(ccp_alpha=m.alpha)
         self.scores_ = []
         for reg_param in progress_iter(self.reg_param_list, verbose=self.verbose,
                                        desc='cross-validating'):
