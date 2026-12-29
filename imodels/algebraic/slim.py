@@ -115,7 +115,8 @@ class SLIMRegressor(TextMixin, RegressorMixin, BaseEstimator):
         rounded = np.round(m.coef_).astype(int)
         _warn_if_rounding_collapsed(m.coef_, rounded)
         self.model_.coef_ = rounded
-        self.model_.intercept_ = m.intercept_
+        # not m.intercept_, which belongs to the coefficients before rounding
+        self.model_.intercept_ = np.average(y - X @ rounded, weights=sample_weight)
 
     def predict(self, X):
         check_is_fitted(self)
