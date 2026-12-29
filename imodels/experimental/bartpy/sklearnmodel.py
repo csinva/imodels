@@ -378,7 +378,7 @@ class SklearnModel(RegressorMixin, BaseEstimator):
         if X is not None:
             check_predict_X(self, X)
         preds = self._out_of_sample_predict(X)
-        return np.stack([preds, 1 - preds], axis=1)
+        return np.stack([1 - preds, preds], axis=1)
 
     def residuals(self, X=None, y=None) -> np.ndarray:
         """
@@ -561,7 +561,7 @@ class SklearnModel(RegressorMixin, BaseEstimator):
         np.ndarray
             prediction samples with dimensionality n_samples * n_points
         """
-        return self.prediction_samples
+        return self._prediction_samples
 
     def from_extract(self, extract: List[Chain], X: np.ndarray, y: np.ndarray) -> 'SklearnModel':
         """
