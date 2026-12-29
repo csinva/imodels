@@ -46,6 +46,9 @@ def check_fit_arguments(model, X, y, feature_names, multi_output=False, is_class
         X = X.toarray()
     X, y = check_X_y(X=X, y=y, multi_output=multi_output,
                      **_finite_check_kwarg(allow_nan))
+    if X.dtype == bool:
+        # e.g. from pd.get_dummies; the models subtract features and take percentiles
+        X = X.astype(float)
     _, model.n_features_in_ = X.shape
     assert len(model.feature_names_) == model.n_features_in_, 'feature_names should be same size as X.shape[1]'
     y = y.astype(float)

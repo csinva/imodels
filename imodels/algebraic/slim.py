@@ -69,6 +69,7 @@ class SLIMRegressor(TextMixin, RegressorMixin, BaseEstimator):
 
         set_feature_names_in(self, X)
         X, y = check_X_y(X, y)
+        X = X.astype(float) if X.dtype == bool else X
         self.n_features_in_ = X.shape[1]
         self.model_ = LinearRegression()
 
@@ -150,6 +151,7 @@ class SLIMClassifier(TextMixin, ClassifierMixin, BaseEstimator):
         '''
         set_feature_names_in(self, X)
         X, y = check_X_y(X, y)
+        X = X.astype(float) if X.dtype == bool else X
         check_classification_targets(y)
         self.n_features_in_ = X.shape[1]
         self.classes_, y = np.unique(y, return_inverse=True)  # deals with str inputs

@@ -80,7 +80,6 @@ class BayesianRuleListClassifier(ClassifierMixin, RuleList, BaseEstimator):
         self._zmin = 1
 
         self.thinning = 1  # The thinning rate
-        self.burnin = self.max_iter // 2  # the number of samples to drop as burn-in in-simulation
 
         self.d_star = None
         self.random_state = random_state
@@ -141,6 +140,7 @@ class BayesianRuleListClassifier(ClassifierMixin, RuleList, BaseEstimator):
         # Check that all features are either categorical or discretized
         if not np.all((X == 1) | (X == 0)):
             raise ValueError("All numeric features must be discretized prior to fitting!")
+        X = X.astype(int)  # replacing 1 and 0 below does nothing for True and False
 
         # fall back to the DataFrame's columns when no names were passed, so the
         # printed rule list names the caller's features rather than X_0, X_1, ...
@@ -180,6 +180,8 @@ class BayesianRuleListClassifier(ClassifierMixin, RuleList, BaseEstimator):
         Xtrain = itemset_support_inds
         Ytrain = np.vstack((1 - np.array(y), y)).T.astype(int)
 
+        # the number of samples to drop as burn-in in-simulation (set here to follow set_params)
+        self.burnin = self.max_iter // 2
         permsdic = defaultdict(default_permsdic)  # We will store here the MCMC results
         # Do MCMC
         res, Rhat = run_bdl_multichain_serial(
