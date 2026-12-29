@@ -163,12 +163,12 @@ def _rulefit(m, X, y, fn, cn, tn):
     for r, c in zip(rules, coef[nlin:]):
         if c:
             terms.append(Term("rule", float(c), conds=_parse_agg(r.agg_dict, names)))
-    if clf:  # RuleFit's classifier: P = softmax([1 - f, f]) = sigmoid(2f - 1)
+    if clf:  # RuleFit's classifier is a logistic regression: P = sigmoid(f)
         classes = _classes(m, y)
         cls = _class_names(classes, cn)
         v = AdditiveView("ruleset", "classification", names, type(m).__name__, terms, intercept=float(np.ravel(m.intercept)[0]),
-                         link="logistic", link_scale=2.0, link_offset=-1.0, class_names=cls, score_name="score f",
-                         note=f"f = baseline + rules that hold + linear terms;  P({cls[-1]}) = sigmoid(2f − 1).")
+                         link="logistic", class_names=cls, score_name="score f",
+                         note=f"f = baseline + rules that hold + linear terms;  P({cls[-1]}) = sigmoid(f).")
         return v.attach(_X(X), _y_index(y, classes))
     v = AdditiveView("ruleset", "regression", names, type(m).__name__, terms, intercept=float(np.ravel(m.intercept)[0]),
                      target_name=tn or "target", score_name=tn or "prediction",
