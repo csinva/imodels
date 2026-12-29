@@ -577,35 +577,21 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
             _annotate_node(tree_, X, y, annotate_weights,
                            isinstance(self, ClassifierMixin))
 
-            # now that the samples per node are known, we can start to compute the importances
+            # Each split counts for the impurity it removed when it was made (weighted by
+            # its samples). The impurity stored on a leaf cannot be used for this: it is
+            # updated as other trees are added, so it also reflects their splits.
             importance_data_tree = np.zeros(self.n_features)
 
             def _importances(node: Node):
                 if node is None or node.left is None:
-                    return 0.0
+                    return
+                importance_data_tree[node.feature] += node.impurity_reduction
+                _importances(node.left)
+                _importances(node.right)
 
-                # value_sklearn is weighted, so these importances are too
-                importance_data_tree[node.feature] += (
-                    np.sum(node.value_sklearn) * node.impurity
-                    - np.sum(node.left.value_sklearn) * node.left.impurity
-                    - np.sum(node.right.value_sklearn) * node.right.impurity
-                )
-
-                return (
-                    np.sum(node.value_sklearn)
-                    + _importances(node.left)
-                    + _importances(node.right)
-                )
-
-            # require the tree to have more than 1 node, otherwise just leave importance_data_tree as zeros
-            if 1 < next(node_counter):
-                tree_samples = _importances(tree_)
-                if tree_samples != 0:
-                    importance_data_tree /= tree_samples
-                else:
-                    importance_data_tree = 0
-
-            importance_data.append(importance_data_tree)
+            _importances(tree_)
+            # every tree sees all the samples, so the trees stay comparable
+            importance_data.append(importance_data_tree / annotate_weights.sum())
 
         self.importance_data_ = importance_data
         
@@ -752,7 +738,8 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
             self.importance_data_, axis=0, dtype=np.float64
         )
 
-        return avg_feature_importances / np.sum(avg_feature_importances)
+        total = np.sum(avg_feature_importances)
+        return avg_feature_importances / total if total > 0 else avg_feature_importances
 
     def plot(
         self,
