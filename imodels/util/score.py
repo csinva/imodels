@@ -125,7 +125,7 @@ def score_linear(X, y, rules: List[str],
     support = np.sum(X[:, -len(rules):], axis=0) / X.shape[0]
 
     nonzero_rules = []
-    coef_zero_threshold = 1e-6 / np.mean(np.abs(y))
+    coef_zero_threshold = 1e-6 * np.std(y)  # coefficients scale with y
     for r, w, s in zip(rules, coef_[-len(rules):], support):
         if abs(w) > coef_zero_threshold:
             nonzero_rules.append(Rule(r, args=[w], support=s))
@@ -140,7 +140,7 @@ def get_best_alpha_under_max_rules(X, y, rules: List[str],
                                    max_rules=30,
                                    cv=True,
                                    random_state=None) -> float:
-    coef_zero_threshold = 1e-6 / np.mean(np.abs(y))
+    coef_zero_threshold = 1e-6 * np.std(y)  # coefficients scale with y
     alpha_scores = []
 
     if prediction_task == 'regression':
