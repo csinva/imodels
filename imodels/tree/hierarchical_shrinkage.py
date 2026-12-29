@@ -4,7 +4,7 @@ from typing import List
 import numpy as np
 from sklearn.base import BaseEstimator, RegressorMixin, ClassifierMixin
 from sklearn.metrics import mean_squared_error, log_loss
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier, export_text
 from sklearn.ensemble import GradientBoostingClassifier
 
@@ -550,9 +550,13 @@ class HSTreeClassifierCV(HSTreeClassifier):
         scorer = kwargs.pop("scoring", self.scoring)
         if scorer is None:
             scorer = log_loss
-        kf = KFold(n_splits=self.cv)
+        folds = list(KFold(n_splits=self.cv).split(X_arr))
+        n_classes = len(np.unique(y_arr))
+        if any(len(np.unique(y_arr[index])) < n_classes for fold in folds for index in fold):
+            # probabilities cannot be scored if a fold misses a class, e.g. as y is sorted
+            folds = list(StratifiedKFold(n_splits=self.cv).split(X_arr, y_arr))
         for train_index, test_index in progress_iter(
-                kf.split(X_arr), verbose=self.verbose, total=self.cv,
+                folds, verbose=self.verbose, total=self.cv,
                 desc='cross-validating'):
             X_out, y_out = X_arr[test_index, :], y_arr[test_index]
             X_in, y_in = X_arr[train_index, :], y_arr[train_index]
