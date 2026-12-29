@@ -25,7 +25,7 @@ class TreeGAM(RuleInspectionMixin, BaseEstimator):
     Uses cyclical boosting to fit a GAM with small trees.
     Simplified version of the explainable boosting machine described in https://github.com/interpretml/interpret
     Only works for binary classification.
-    Fits a scalar bias to the mean.
+    Initializes the bias to the weighted mean of the training targets.
     """
 
     def __init__(
@@ -113,7 +113,7 @@ class TreeGAM(RuleInspectionMixin, BaseEstimator):
             check_two_classes(self, y)
             self.classes_, y = np.unique(y, return_inverse=True)
 
-        sample_weight = _check_sample_weight(sample_weight, X, dtype=None)
+        sample_weight = _check_sample_weight(sample_weight, X, dtype=np.float64)
 
         # split into train and validation for early stopping
         (
@@ -131,6 +131,11 @@ class TreeGAM(RuleInspectionMixin, BaseEstimator):
             random_state=self.random_state,
             stratify=y if isinstance(self, ClassifierMixin) else None,
         )
+        if sample_weight_train.sum() == 0 or sample_weight_val.sum() == 0:
+            raise ValueError(
+                "sample_weight must have a nonzero sum in both the training "
+                "and validation sets."
+            )
 
         self.estimators_marginal = []
         self.estimators_ = []
@@ -138,7 +143,7 @@ class TreeGAM(RuleInspectionMixin, BaseEstimator):
         # Boosting must start with the learning rate on every fit.
         if hasattr(self, "cyclic_coef_"):
             del self.cyclic_coef_
-        self.bias_ = np.mean(y)
+        self.bias_ = np.average(y_train, weights=sample_weight_train)
 
         if self.n_boosting_rounds_marginal > 0:
             self._marginal_fit(
