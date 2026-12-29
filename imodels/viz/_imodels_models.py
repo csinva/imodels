@@ -254,9 +254,10 @@ def _boosted(m, X, y, fn, cn, tn):
 def _slipper(m, X, y, fn, cn, tn):
     names = _names(m, X, fn)
     classes = _classes(m, y)
-    intercept, rules = _adaboost_rules(
-        m, lambda e: [(int(c["feature"]), c["operator"], float(c["pivot"])) for c in e.rule])
-    terms = [Term("rule", wt, conds=c) for c, wt in rules]
+    votes = list(zip(m.estimators_, m.estimator_weights_))
+    intercept = float(sum(wt for e, wt in votes if not e.rule))  # the default rule always holds
+    terms = [Term("rule", float(wt), conds=[(int(c["feature"]), c["operator"], float(c["pivot"])) for c in e.rule])
+             for e, wt in votes if e.rule]
     cls = _class_names(classes, cn)
     v = AdditiveView("ruleset", "classification", names, type(m).__name__, terms, intercept=intercept,
                      link="logistic", class_names=cls, score_name="decision",

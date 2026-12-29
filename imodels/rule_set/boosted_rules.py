@@ -13,7 +13,7 @@ class BoostedRulesClassifier(RuleInspectionMixin, AdaBoostClassifier):
     ----------
     estimator: object with fit and predict methods
         Defaults to DecisionTreeClassifier with AdaBoost.
-        For SLIPPER, should pass estimator=imodels.SlipperBaseEstimator
+        For SLIPPER, use imodels.SlipperClassifier
     '''
 
     def __init__(
