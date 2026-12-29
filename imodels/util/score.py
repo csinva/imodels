@@ -148,8 +148,9 @@ def get_best_alpha_under_max_rules(X, y, rules: List[str],
     elif prediction_task == 'classification':
         alphas = np.flip(np.logspace(-4, 4, num=100, base=10))
 
+    valid_alphas = []  # those that keep at most max_rules terms
     # alphas are sorted from highest to lowest regularization
-    for i, alpha in enumerate(alphas):
+    for alpha in alphas:
 
         if prediction_task == 'regression':
             m = Lasso(alpha=alpha, random_state=random_state, max_iter=2000)
@@ -157,7 +158,8 @@ def get_best_alpha_under_max_rules(X, y, rules: List[str],
         else:
             m = _logistic_regression(
                 penalty=penalty, alpha=alpha, solver='liblinear', random_state=random_state)
-            cv_scoring = 'accuracy'
+            # not accuracy: with a rare class, a model without any rules maximizes it
+            cv_scoring = 'roc_auc'
 
         m.fit(X, y)
         rule_coefs = m.coef_.flatten()
@@ -166,14 +168,14 @@ def get_best_alpha_under_max_rules(X, y, rules: List[str],
         if rule_count > max_rules:
             break
 
+        valid_alphas.append(alpha)
         if cv:
             fold_scores = cross_val_score(m, X, y, cv=5, scoring=cv_scoring)
             alpha_scores.append(np.mean(fold_scores))
 
-    if cv and np.all(alpha_scores != alpha_scores[0]):
-        # check for rare case in which diff alphas lead to identical scores
-        final_alpha = alphas[np.argmax(alpha_scores)]
-    else:
-        final_alpha = alphas[i - 1]
-
-    return final_alpha
+    if not valid_alphas:  # even the strongest regularization keeps too many terms
+        return alphas[0]
+    if cv and max(alpha_scores) > min(alpha_scores):
+        return valid_alphas[np.argmax(alpha_scores)]
+    # without scores to compare, use the least regularization that is allowed
+    return valid_alphas[-1]
