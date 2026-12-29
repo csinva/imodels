@@ -4,6 +4,7 @@ from imodels.util.checks import check_is_fitted
 
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 
 from .data import Data
 from .initializers.initializer import Initializer
@@ -101,11 +102,11 @@ class Model:
     def update_z_values(self, y):
         if not self.classification:
             return
-        z = np.random.normal(loc=self.predict(self.data.X.values))
-        one_label = np.maximum(z[y == 1], 0)
-        zero_label = np.minimum(z[y == 0], 0)
-        z[y == 1] = one_label
-        z[y == 0] = zero_label
+        # normal around the prediction, truncated to z > 0 for class 1 and to z < 0 for class 0
+        mean = self.predict(self.data.X.values)
+        sign = np.where(y == 1, 1, -1)
+        tail = np.random.uniform(size=len(mean)) * norm.cdf(sign * mean)
+        z = mean - sign * norm.ppf(np.maximum(tail, 1e-300))
         self.data.update_y(z)
 
     @property

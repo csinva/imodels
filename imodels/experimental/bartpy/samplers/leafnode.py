@@ -1,3 +1,4 @@
+import numpy as np
 
 from ..model import Model
 from ..node import LeafNode
@@ -29,9 +30,8 @@ class LeafNodeSampler(Sampler):
         likelihood_mean = node.data.y.summed_y() / n
         node.set_mean_response(likelihood_mean)
         posterior_variance = 1. / (1. / prior_var + 1. / likelihood_var)
-        posterior_mean = likelihood_mean * 1#(prior_var / (likelihood_var + prior_var))
-        val = posterior_mean# + (self._scalar_sampler.sample() * np.power(posterior_variance / model.n_trees, 0.5))
-        return val
+        posterior_mean = likelihood_mean * (prior_var / (likelihood_var + prior_var))
+        return posterior_mean + self._scalar_sampler.sample() * np.sqrt(posterior_variance)
 
 # class VectorizedLeafNodeSampler(Sampler):
 
