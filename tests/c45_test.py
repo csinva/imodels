@@ -2,8 +2,11 @@
 
 import numpy as np
 import pandas as pd
+import pytest
+from sklearn.model_selection import cross_val_score
 
 from imodels import C45TreeClassifier
+from imodels.tree.c45_tree.c45_tree import HSC45TreeClassifier, HSC45TreeClassifierCV
 
 
 def test_feature_names_that_reduce_to_the_same_string():
@@ -49,3 +52,67 @@ def test_awkward_feature_names_are_accepted():
     model = C45TreeClassifier(max_rules=3).fit(X, y)
     assert model.predict(X).shape == (150,)
     assert np.mean(model.predict(X) == y) > 0.9
+
+
+def _noisy_data():
+    rng = np.random.RandomState(0)
+    X = rng.randn(120, 3)
+    y = ((X[:, 0] > 0) & (X[:, 1] > -0.5)).astype(int)
+    return X, np.where(rng.rand(120) < 0.15, 1 - y, y)
+
+
+@pytest.mark.parametrize('labels', [[1, 2], [-1, 1], ['no', 'yes']])
+def test_shrinkage_does_not_depend_on_the_labels(labels):
+    X, y = _noisy_data()
+    labels = np.array(labels)
+    expected = HSC45TreeClassifier(C45TreeClassifier(max_rules=5)).fit(X, y)
+
+    model = HSC45TreeClassifier(C45TreeClassifier(max_rules=5)).fit(X, labels[y])
+
+    np.testing.assert_allclose(model.predict_proba(X), expected.predict_proba(X))
+    np.testing.assert_array_equal(model.predict(X), labels[expected.predict(X)])
+
+
+@pytest.mark.parametrize('scheme', ['node_based', 'leaf_based', 'constant'])
+def test_shrinkage_schemes_on_a_single_split(scheme):
+    X, y = _noisy_data()
+    stump = C45TreeClassifier(max_rules=1).fit(X, y)
+    _, leaf = np.unique(stump.predict_proba(X)[:, 1], return_inverse=True)
+    n_leaf = np.bincount(leaf)[leaf]
+    leaf_mean = (np.bincount(leaf, weights=y) / np.bincount(leaf))[leaf]
+    penalty = {'node_based': 10 / len(y), 'leaf_based': 10 / n_leaf, 'constant': 10}[scheme]
+
+    model = HSC45TreeClassifier(C45TreeClassifier(max_rules=1), 10, scheme).fit(X, y)
+
+    np.testing.assert_allclose(model.predict_proba(X)[:, 1],
+                               y.mean() + (leaf_mean - y.mean()) / (1 + penalty))
+
+
+def test_shrinkage_can_be_fit_again():
+    X, y = _noisy_data()
+    tree = C45TreeClassifier(max_rules=5)
+    model = HSC45TreeClassifier(tree).fit(X, 1 - y)
+
+    model.fit(X, y)
+
+    fresh = HSC45TreeClassifier(C45TreeClassifier(max_rules=5)).fit(X, y)
+    np.testing.assert_allclose(model.predict_proba(X), fresh.predict_proba(X))
+    assert not hasattr(tree, 'dom_'), 'the tree passed in was changed'
+
+
+def test_shrinkage_cv_scores_the_chosen_scheme():
+    X, y = _noisy_data()
+    tree = C45TreeClassifier(max_rules=5)
+
+    model = HSC45TreeClassifierCV(tree, reg_param_list=[1, 10], shrinkage_scheme_='constant',
+                                  scoring='neg_log_loss').fit(X, y)
+
+    expected = [cross_val_score(HSC45TreeClassifier(tree, reg_param, 'constant'), X, y, cv=3,
+                                scoring='neg_log_loss').mean() for reg_param in (1, 10)]
+    np.testing.assert_allclose(model.scores_, expected)
+
+
+def test_shrinkage_rejects_more_than_two_classes():
+    X, _ = _noisy_data()
+    with pytest.raises(ValueError, match='binary'):
+        HSC45TreeClassifier(C45TreeClassifier()).fit(X, np.arange(120) % 3)
