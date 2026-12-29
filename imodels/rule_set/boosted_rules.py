@@ -44,10 +44,10 @@ class BoostedRulesClassifier(RuleInspectionMixin, AdaBoostClassifier):
 
     def fit(self, X, y, feature_names=None, **kwargs):
         X, y, feature_names = check_fit_arguments(self, X, y, feature_names)
-        classes = self.classes_  # super().fit overwrites this with the encoded labels
         names_in = getattr(self, 'feature_names_in_', None)
-        super().fit(X, y, **kwargs)
-        self.classes_ = classes
+        # boost on the original labels rather than their 0..n_classes-1 codes: AdaBoost
+        # counts votes by comparing each estimator's predictions with self.classes_
+        super().fit(X, self.classes_[y.astype(int)], **kwargs)
         if names_in is not None:  # super().fit strips this when passed a plain array
             self.feature_names_in_ = names_in
         self.complexity_ = len(self.estimators_)
