@@ -1,9 +1,11 @@
+import itertools
 import os
 import random
 from functools import partial
 
 import numpy as np
 import pandas as pd
+import pytest
 from sklearn.tree import DecisionTreeRegressor
 
 from imodels import FIGSClassifier, FIGSRegressor, FIGSClassifierCV, FIGSRegressorCV
@@ -443,3 +445,35 @@ def test_max_depth_keeps_other_trees_eligible():
     assert model.complexity_ == 2
     for root in model.trees_:
         assert root.left.depth == root.right.depth == 1
+
+
+@pytest.mark.parametrize('model_type', [FIGSRegressor, FIGSClassifier])
+@pytest.mark.parametrize('max_rules', [2, 3])
+def test_feature_importances_of_equal_effects(model_type, max_rules):
+    """Two features with the same effect are equally important
+
+    The first tree used to be credited with the impurity that the second one
+    removed as well, which gave 0.67 and 0.33 here.
+    """
+    X = np.array(list(itertools.product([0, 1], repeat=3)) * 20)
+    y = X[:, 0] + X[:, 1]
+    if model_type is FIGSClassifier:
+        # P(y = 1) is 0.1, 0.5, 0.5 and 0.9: additive in the two features
+        X, n_positive = np.repeat(X, 10, axis=0), np.repeat(1 + 4 * y, 10)
+        y = (np.tile(np.arange(10), 160) < n_positive).astype(int)
+
+    importances = model_type(max_rules=max_rules).fit(X, y).feature_importances_
+    np.testing.assert_allclose(importances, [0.5, 0.5, 0], atol=1e-3)
+
+
+def test_feature_importances_of_one_tree_match_sklearn():
+    """A single FIGS tree is a CART tree, whatever its depth"""
+    rng = np.random.RandomState(0)
+    X = rng.randn(300, 4)
+    y = X[:, 0] + (X[:, 1] > 0) * X[:, 2] + 0.1 * rng.randn(300)
+    weights = rng.randint(1, 4, 300)
+
+    figs = FIGSRegressor(max_rules=7, max_trees=1).fit(X, y, sample_weight=weights)
+    cart = DecisionTreeRegressor(max_leaf_nodes=8).fit(X, y, sample_weight=weights)
+    np.testing.assert_allclose(figs.predict(X), cart.predict(X))
+    np.testing.assert_allclose(figs.feature_importances_, cart.feature_importances_)
