@@ -176,6 +176,9 @@ def extract_skope(X, y, feature_names,
     y_reg = y
     if sample_weight is not None:
         sample_weight = check_array(sample_weight, ensure_2d=False)
+    # Equal weights are like no weights. They would all be 0 after subtracting the
+    # minimum, and the trees could not learn from a constant target.
+    if sample_weight is not None and np.ptp(sample_weight) > 0:
         weights = sample_weight - sample_weight.min()
         contamination = float(sum(y)) / len(y)
         y_reg = (
