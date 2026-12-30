@@ -118,6 +118,47 @@ if __name__ == '__main__':
     t.test_classification_shrinkage()
 
 
+def _shrink_node_by_node(tree, scheme, reg_param):
+    """The definition of hierarchical shrinkage, one node at a time"""
+    values, n = tree.value, tree.weighted_n_node_samples
+    if not np.allclose(values[0].sum(), 1) and values.shape[2] > 1:  # counts in scikit-learn < 1.3
+        values = values / n[:, None, None]
+    shrunk = np.empty(values.shape)
+
+    def recurse(i, path):
+        path = path + [i]
+        is_leaf = tree.children_left[i] == -1
+        if scheme == 'leaf_based':
+            strength = 1 + reg_param / n[i] if is_leaf else 1
+            shrunk[i] = values[0] + (values[i] - values[0]) / strength
+        else:
+            shrunk[i] = values[0]
+            for parent, child in zip(path[:-1], path[1:]):
+                strength = 1 + reg_param / (n[parent] if scheme == 'node_based' else 1)
+                shrunk[i] += (values[child] - values[parent]) / strength
+        if not is_leaf:
+            recurse(tree.children_left[i], path)
+            recurse(tree.children_right[i], path)
+
+    recurse(0, [])
+    return shrunk
+
+
+def test_shrinkage_matches_its_definition():
+    rng = np.random.RandomState(0)
+    X = rng.randn(300, 4)
+    signal = X[:, 0] + X[:, 1] * X[:, 2]
+    weight = rng.randint(1, 4, 300)
+    for scheme in ['node_based', 'leaf_based', 'constant']:
+        for tree, y in [(DecisionTreeRegressor(random_state=0), signal + rng.randn(300)),
+                        (DecisionTreeClassifier(random_state=0, max_depth=6), np.digitize(signal, [-0.5, 0.5]))]:
+            tree.fit(X, y, sample_weight=weight)
+            expected = _shrink_node_by_node(tree.tree_, scheme, reg_param=5)
+            model_class = HSTreeRegressor if isinstance(tree, DecisionTreeRegressor) else HSTreeClassifier
+            model = model_class(tree, reg_param=5, shrinkage_scheme_=scheme)
+            np.testing.assert_allclose(model.estimator_.tree_.value, expected)
+
+
 def test_str_with_ensemble_estimator():
     """Printing a shrunk ensemble should summarize it rather than raise
 

@@ -158,90 +158,53 @@ class HSTree(RuleInspectionMixin, BaseEstimator):
                 self.complexity_ += compute_tree_complexity(t.tree_)
         return self
 
-    def _shrink_tree(
-        self,
-        tree,
-        reg_param,
-        i=0,
-        parent_val=None,
-        parent_num=None,
-        cum_sum=0,
-        values_normalized=None,
-    ):
-        """Shrink the tree"""
+    def _shrink_tree(self, tree, reg_param):
+        """Shrink the values of a fitted sklearn tree in place.
+
+        Handles all nodes of the same depth at once, so the time depends on the
+        depth of the tree rather than on its number of nodes.
+        """
         if reg_param is None:
             reg_param = 1.0
-        if values_normalized is None:
-            # sklearn >= 1.3 stores classification tree values as probabilities
-            # rather than counts, in which case they must not be renormalized.
-            # Computed once at the root, since shrinking rewrites tree.value.
-            values_normalized = _values_are_normalized(tree)
-        left = tree.children_left[i]
-        right = tree.children_right[i]
-        is_leaf = left == right
-        n_samples = tree.weighted_n_node_samples[i]
+        left, right = tree.children_left, tree.children_right
+        n_samples = tree.weighted_n_node_samples[:, np.newaxis, np.newaxis]
+        # sklearn >= 1.3 stores classification tree values as probabilities
+        # rather than counts, in which case they must not be renormalized.
         if (
             isinstance(self, RegressorMixin)
             or isinstance(self.estimator_, GradientBoostingClassifier)
-            or values_normalized
+            or _values_are_normalized(tree)
         ):
-            val = tree.value[i, :, :].copy()
+            vals = tree.value.copy()
         else:  # If classification, counts need normalizing into a probability vector
-            val = tree.value[i, :, :] / n_samples
+            vals = tree.value / n_samples
 
-        # Step 1: Update cum_sum
-        # if root
-        if parent_val is None and parent_num is None:
-            cum_sum = val
-
-        # if has parent
-        else:
-            if self.shrinkage_scheme_ == "node_based":
-                val_new = (val - parent_val) / (1 + reg_param / parent_num)
-            elif self.shrinkage_scheme_ == "constant":
-                val_new = (val - parent_val) / (1 + reg_param)
-            else:  # leaf_based
-                val_new = 0
-            cum_sum += val_new
-
-        # Step 2: Update node values
+        shrunk = vals.copy()
         if (
             self.shrinkage_scheme_ == "node_based"
             or self.shrinkage_scheme_ == "constant"
         ):
-            tree.value[i, :, :] = cum_sum
-        else:  # leaf_based
-            if is_leaf:  # update node values if leaf_based
-                root_val = tree.value[0, :, :]
-                tree.value[i, :, :] = root_val + (val - root_val) / (
-                    1 + reg_param / n_samples
-                )
+            if self.shrinkage_scheme_ == "node_based":
+                shrinkage = 1 + reg_param / n_samples
             else:
-                tree.value[i, :, :] = val
-
-                # Step 3: Recurse if not leaf
-        if not is_leaf:
-            self._shrink_tree(
-                tree,
-                reg_param,
-                left,
-                parent_val=val,
-                parent_num=n_samples,
-                cum_sum=np.copy(cum_sum),
-                values_normalized=values_normalized,
-            )
-            self._shrink_tree(
-                tree,
-                reg_param,
-                right,
-                parent_val=val,
-                parent_num=n_samples,
-                cum_sum=np.copy(cum_sum),
-                values_normalized=values_normalized,
+                shrinkage = np.full(n_samples.shape, 1 + reg_param)
+            parents = np.array([0])
+            while True:
+                parents = parents[left[parents] != right[parents]]  # drop the leaves
+                if len(parents) == 0:
+                    break
+                for children in (left[parents], right[parents]):
+                    shrunk[children] = shrunk[parents] + (
+                        vals[children] - vals[parents]) / shrinkage[parents]
+                parents = np.concatenate([left[parents], right[parents]])
+        else:  # leaf_based only changes the leaves
+            leaf = left == right
+            shrunk[leaf] = vals[0] + (vals[leaf] - vals[0]) / (
+                1 + reg_param / n_samples[leaf]
             )
 
-            # edit the non-leaf nodes for later visualization (doesn't effect predictions)
-
+        # the non-leaf nodes are only for visualization (they don't affect predictions)
+        tree.value[:] = shrunk
         return tree
 
     def _unwrap_tree(self, estimator):
