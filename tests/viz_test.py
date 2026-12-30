@@ -4,13 +4,16 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pandas as pd
 import pytest
-from sklearn.datasets import load_diabetes, load_iris
-from sklearn.ensemble import GradientBoostingRegressor, RandomForestClassifier
+from sklearn.base import is_classifier
+from sklearn.datasets import load_breast_cancer, load_diabetes, load_iris
+from sklearn.ensemble import (GradientBoostingClassifier, GradientBoostingRegressor, HistGradientBoostingRegressor,
+                              RandomForestClassifier, RandomForestRegressor)
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor, ExtraTreeClassifier
 
 import imodels.viz as dti
+from imodels import FIGSClassifier, FIGSRegressor
 from imodels.viz._extract import extract
 from imodels.viz._layout import tidy
 from imodels.viz._text import fmt
@@ -182,3 +185,29 @@ def test_interactive_simple_auto(iris):
     assert '"simple":false' in dti.interactive(small).html
     assert '"simple":true' in dti.interactive(big).html
     assert '"simple":false' in dti.interactive(big, simple=False).html
+
+
+@pytest.mark.parametrize("make", [
+    lambda: FIGSClassifier(max_rules=8),
+    lambda: FIGSClassifier(max_rules=1),  # one tree, whose leaf values are log-odds
+    lambda: RandomForestClassifier(n_estimators=9, max_depth=3, random_state=0),
+    lambda: GradientBoostingClassifier(n_estimators=9, random_state=0),
+    lambda: FIGSRegressor(max_rules=8),
+    lambda: RandomForestRegressor(n_estimators=9, max_depth=3, random_state=0),
+    lambda: GradientBoostingRegressor(n_estimators=9, random_state=0),
+    lambda: HistGradientBoostingRegressor(max_iter=9),
+], ids=["figs", "figs_one_tree", "forest", "boosting", "figs_reg", "forest_reg", "boosting_reg", "hist_boosting_reg"])
+def test_sample_prediction_uses_every_tree(make):
+    """The figure showed the value of the last tree's leaf as the prediction of the whole model"""
+    m = make()
+    X, y = (load_breast_cancer if is_classifier(m) else load_diabetes)(return_X_y=True, as_frame=True)
+    m.fit(X, y)
+    for i in range(0, 60, 6):
+        x = X.iloc[[i]]
+        if is_classifier(m):
+            p = m.predict_proba(x)[0]
+            expected = f"Prediction for this sample: {p.argmax()} ({p.max():.0%}"
+        else:
+            expected = f"Prediction for this sample: {fmt(m.predict(x)[0], 4)}"
+        for data in ((X, y), ()):
+            assert expected in dti.draw(m, *data, x=X.iloc[i]).svg

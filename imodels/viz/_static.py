@@ -34,7 +34,16 @@ def instance_path(info, x):
     return path
 
 
-def prediction_text(info, leaf, sig=3):
+def prediction_text(info, leaf, sig=3, x=None):
+    if info.combine != "single":  # several trees: no single leaf holds the prediction
+        out = info.output(x)[0]
+        k = len(info.roots)
+        how = "" if k == 1 else f"average of {k} trees" if info.combine == "mean" else f"{k} trees added together"
+        if info.is_clf:
+            proba = out if info.combine == "mean" else [1 - out, out]
+            c = int(np.argmax(proba))
+            return f"Prediction for this sample: {info.class_names[c]} ({proba[c]:.0%}{', ' + how if how else ''})"
+        return f"Prediction for this sample: {fmt(out, max(sig, 4))}{f' ({how})' if how else ''}"
     nd = info.nodes[leaf]
     if info.is_clf:
         k = info.prediction(nd)
@@ -174,7 +183,7 @@ def draw(model, X=None, y=None, *, feature_names=None, class_names=None, target_
     path = []
     if x is not None:
         path = instance_path(info, x)
-        pred = prediction_text(info, path[-1], precision)
+        pred = prediction_text(info, path[-1], precision, x)
     artist.set_path(path)
     fig = Figure(info, artist, P, orientation=resolve_orientation(orientation, info), max_depth=max_depth, title=title,
                  subtitle=subtitle, legend=legend, background=background, prediction=pred)
