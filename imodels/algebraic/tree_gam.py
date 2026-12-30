@@ -297,11 +297,18 @@ class TreeGAM(RuleInspectionMixin, BaseEstimator):
                 mse_val = mse_val_new
 
     def _fit_posthoc_tree_coefs(self, X, y, sample_weight=None):
+        if len(self.estimators_) == 0:
+            return
+
         # extract predictions from each tree
         X_pred_tree = np.array([est.predict(X) for est in self.estimators_]).T
-        print('shapes', X.shape, X_pred_tree.shape,
-              y.shape, len(self.estimators_))
+        if self.decay_rate_towards_marginal < 1.0:
+            # predict_proba multiplies each tree by its decay coefficient
+            X_pred_tree = X_pred_tree * np.array(self.decay_coef_towards_marginal_)
 
+        # the trees should explain what is left by the bias and the marginal effects
+        for i, est in enumerate(self.estimators_marginal):
+            y = y - est.predict(X) * self.marginal_coef_[i]
         coef_prior = np.ones(len(self.estimators_)) * self.learning_rate
         y = y - self.bias_ - X_pred_tree @ coef_prior
 
