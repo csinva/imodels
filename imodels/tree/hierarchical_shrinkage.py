@@ -118,6 +118,7 @@ class HSTree(RuleInspectionMixin, BaseEstimator):
 
     def get_params(self, deep=True):
         d = {
+            "random_state": self.random_state,
             "reg_param": self.reg_param,
             "estimator_": self.estimator_,
             "shrinkage_scheme_": self.shrinkage_scheme_,
@@ -126,6 +127,14 @@ class HSTree(RuleInspectionMixin, BaseEstimator):
         if deep:
             return deepcopy(d)
         return d
+
+    def set_params(self, **params):
+        """Set parameters; as in __init__, two of them are passed on to the estimator"""
+        super().set_params(**params)
+        for name in ("max_leaf_nodes", "random_state"):
+            if name in params:
+                setattr(self.estimator_, name, params[name])
+        return self
 
     def fit(self, X, y, sample_weight=None, *args, **kwargs):
         # remove feature_names if it exists (note: only works as keyword-arg)
@@ -539,6 +548,7 @@ class HSTreeClassifierCV(HSTreeClassifier):
             "cv": self.cv,
             "scoring": self.scoring,
             "verbose": self.verbose,
+            "random_state": self.random_state,
         }
         if deep:
             return deepcopy(d)
@@ -667,6 +677,7 @@ class HSTreeRegressorCV(HSTreeRegressor):
             "cv": self.cv,
             "scoring": self.scoring,
             "verbose": self.verbose,
+            "random_state": self.random_state,
         }
         if deep:
             return deepcopy(d)
