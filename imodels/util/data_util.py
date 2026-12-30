@@ -166,7 +166,7 @@ def get_clean_dataset(
     if data_source == "imodels":
         if not dataset_name.endswith("csv"):
             dataset_name = dataset_name + ".csv"
-        if not os.path.isfile(dataset_name) or override_cache:
+        if not os.path.isfile(oj(data_path, "imodels_data", dataset_name)) or override_cache:
             _download_imodels_dataset(dataset_name, data_path)
         df = pd.read_csv(oj(data_path, "imodels_data", dataset_name))
         X, y = df.iloc[:, :-1].values, df.iloc[:, -1].values
@@ -177,7 +177,7 @@ def get_clean_dataset(
     elif data_source == 'imodels-multitask':
         if not dataset_name.endswith("csv"):
             dataset_name = dataset_name + ".csv"
-        if not os.path.isfile(dataset_name) or override_cache:
+        if not os.path.isfile(oj(data_path, "imodels_multitask_data", dataset_name)) or override_cache:
             _download_imodels_multitask_dataset(dataset_name, data_path)
         df = pd.read_csv(oj(data_path, "imodels_multitask_data", dataset_name))
         target_cols = [col for col in df.columns if col.endswith('__target')]
@@ -218,10 +218,11 @@ def get_clean_dataset(
             )
         elif dataset_name == "breast_cancer":
             data = sklearn.datasets.load_breast_cancer()
-        return data["data"], data["target"], _clean_feat_names(data["feature_names"])
+        return _split(data["data"], data["target"], _clean_feat_names(data["feature_names"]))
     elif (
         data_source == "openml"
     ):  # note this api might change in newer sklearn - should give dataset-id not name
+        dataset_name = int(dataset_name)  # sklearn does not accept ids like '8'
         data = sklearn.datasets.fetch_openml(
             data_id=dataset_name, data_home=oj(data_path, "openml_data"), parser="auto"
         )
@@ -251,12 +252,12 @@ def get_clean_dataset(
         return _split(X, y, ["X_" + str(i + 1) for i in range(X.shape[1])])
 
 
-def _define_openml_outcomes(y, data_id: str):
-    if data_id == "59":  # ionosphere, positive is "good" class
+def _define_openml_outcomes(y, data_id: int):
+    if data_id == 59:  # ionosphere, positive is "good" class
         y = (y == "g").astype(int)
-    if data_id == "183":  # abalone, need to convert strings to floats
+    if data_id == 183:  # abalone, need to convert strings to floats
         y = y.astype(float)
-    if data_id == "1182":  # adult, positive is ">50K"
+    if data_id == 1182:  # adult, positive is ">50K"
         y = (y == ">50K").astype(int)
     return y
 
