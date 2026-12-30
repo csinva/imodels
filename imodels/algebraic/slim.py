@@ -20,7 +20,7 @@ from scipy.special import expit, log_softmax, logit, logsumexp
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from sklearn.linear_model import LinearRegression, Lasso, LogisticRegression
 from sklearn.utils.multiclass import check_classification_targets
-from sklearn.utils.validation import check_X_y, check_array, check_is_fitted
+from sklearn.utils.validation import _check_sample_weight, check_X_y, check_array, check_is_fitted
 from imodels.util.arguments import check_predict_X, set_feature_names_in
 from imodels.util.optional_deps import warn_optional_dependency
 
@@ -55,7 +55,7 @@ def _fit_intercept(scores, y, sample_weight=None):
     y : array of shape (n_samples,)
         Class indices
     """
-    weights = np.ones(len(y)) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+    weights = _check_sample_weight(sample_weight, scores)
     total_weight = weights.sum()
     weights = weights / total_weight
     binary = scores.shape[1] == 1

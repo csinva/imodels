@@ -122,3 +122,11 @@ def test_classifier_is_never_worse_than_using_no_feature():
         warnings.simplefilter('ignore')
         model = SLIMClassifier().fit(X, y)
     assert model.score(X, y) >= max(y.mean(), 1 - y.mean())
+
+
+def test_classifier_accepts_one_weight_for_all_rows():
+    X, y = load_iris(return_X_y=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        one, ones = SLIMClassifier().fit(X, y, 0.5), SLIMClassifier().fit(X, y, np.full(len(y), 0.5))
+    np.testing.assert_allclose(one.predict_proba(X), ones.predict_proba(X))
