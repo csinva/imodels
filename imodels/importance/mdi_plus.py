@@ -55,11 +55,15 @@ class ForestMDIPlus:
     normalize: bool
         Flag for whether to rescale the transformed data to have unit
         variance in the transformers.
+    tree_sample_indices: list of ndarray or None
+        The rows each tree was fit on, repeated as often as they were drawn. If None,
+        they are drawn again from tree_random_states, which is only right for a forest
+        with the default bootstrap and without sample weights.
     """
 
     def __init__(self, estimators, transformers, scoring_fns,
                  sample_split="loo", tree_random_states=None, mode="keep_k",
-                 task="regression", center=True, normalize=False):
+                 task="regression", center=True, normalize=False, tree_sample_indices=None):
         assert sample_split in ["loo", "oob", "inbag", None]
         assert mode in ["keep_k", "keep_rest"]
         assert task in ["regression", "classification"]
@@ -68,6 +72,7 @@ class ForestMDIPlus:
         self.scoring_fns = scoring_fns
         self.sample_split = sample_split
         self.tree_random_states = tree_random_states
+        self.tree_sample_indices = tree_sample_indices
         if self.sample_split in ["oob", "inbag"] and not self.tree_random_states:
             raise ValueError("Must specify tree_random_states to use 'oob' or 'inbag' sample_split.")
         self.mode = mode
@@ -160,6 +165,7 @@ class ForestMDIPlus:
         return stability_df
 
     def _fit_importance_scores(self, X, y):
+        sample_indices = iter(self.tree_sample_indices or [None] * len(self.estimators))
         all_scores = []
         all_full_preds = []
         for estimator, transformer, tree_random_state in \
@@ -172,7 +178,8 @@ class ForestMDIPlus:
                                         mode=self.mode,
                                         task=self.task,
                                         center=self.center,
-                                        normalize=self.normalize)
+                                        normalize=self.normalize,
+                                        sample_indices=next(sample_indices))
             scores = tree_mdi_plus.get_scores(X, y)
             if scores is not None:
                 all_scores.append(scores)
@@ -243,11 +250,14 @@ class TreeMDIPlus:
     normalize: bool
         Flag for whether to rescale the transformed data to have unit
         variance in the transformers.
+    sample_indices: ndarray or None
+        The rows the tree was fit on, repeated as often as they were drawn. If None,
+        they are drawn again from tree_random_state.
     """
 
     def __init__(self, estimator, transformer, scoring_fns,
                  sample_split="loo", tree_random_state=None, mode="keep_k",
-                 task="regression", center=True, normalize=False):
+                 task="regression", center=True, normalize=False, sample_indices=None):
         assert sample_split in ["loo", "oob", "inbag", "auto", None]
         assert mode in ["keep_k", "keep_rest"]
         assert task in ["regression", "classification"]
@@ -256,6 +266,7 @@ class TreeMDIPlus:
         self.scoring_fns = scoring_fns
         self.sample_split = sample_split
         self.tree_random_state = tree_random_state
+        self.sample_indices = sample_indices
         _validate_sample_split(self.sample_split, self.estimator, isinstance(self.estimator, PartialPredictionModelBase))
         if self.sample_split in ["oob", "inbag"] and not self.tree_random_state:
             raise ValueError("Must specify tree_random_state to use 'oob' or 'inbag' sample_split.")
@@ -294,7 +305,8 @@ class TreeMDIPlus:
                                                   normalize=self.normalize)
         self.n_features = blocked_data.n_blocks
         train_blocked_data, test_blocked_data, y_train, y_test, test_indices = \
-            _get_sample_split_data(blocked_data, y, self.tree_random_state, self.sample_split)
+            _get_sample_split_data(blocked_data, y, self.tree_random_state, self.sample_split,
+                                   self.sample_indices)
         if train_blocked_data.get_all_data().shape[1] != 0:
             if hasattr(self.estimator, "predict_full") and \
                     hasattr(self.estimator, "predict_partial"):
@@ -370,13 +382,16 @@ def _validate_sample_split(sample_split, prediction_model, is_ppm):
             raise ValueError("Cannot use LOO together with OOB or in-bag sample splitting.")
 
 
-def _get_sample_split_data(blocked_data, y, random_state, sample_split):
+def _get_sample_split_data(blocked_data, y, random_state, sample_split, sample_indices=None):
+    if sample_split == "oob" and sample_indices is not None and len(np.unique(sample_indices)) == len(y):
+        raise ValueError("A tree was fit on all rows, so there are no out-of-bag rows. "
+                         "Use bootstrap=True for the forest or another sample_split.")
     if sample_split == "oob":
         train_blocked_data, test_blocked_data, y_train, y_test, _, test_indices = \
-            _blocked_train_test_split(blocked_data, y, random_state)
+            _blocked_train_test_split(blocked_data, y, random_state, sample_indices)
     elif sample_split == "inbag":
         train_blocked_data, _, y_train, _, test_indices, _ = \
-            _blocked_train_test_split(blocked_data, y, random_state)
+            _blocked_train_test_split(blocked_data, y, random_state, sample_indices)
         test_blocked_data = train_blocked_data
         y_test = y_train
     else:
