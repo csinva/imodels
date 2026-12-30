@@ -372,7 +372,7 @@ def test_classifier_has_decision_function():
     scores = model.decision_function(X)
     assert scores.shape == (100,)
     # it ranks the same way predict_proba does
-    assert np.allclose(scores, model.predict_proba(X)[:, 1])
+    assert np.allclose(1 / (1 + np.exp(-scores)), model.predict_proba(X)[:, 1])
 
 
 def test_fit_accepts_plain_lists():

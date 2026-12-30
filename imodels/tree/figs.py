@@ -820,20 +820,19 @@ class FIGSClassifier(ClassifierMixin, FIGS):
         return self._class_map
 
     def decision_function(self, X):
-        """Confidence score for the positive class, one value per sample.
+        """Confidence scores, following sklearn's convention.
 
-        Defined for binary problems only, matching sklearn's convention; it is
-        what scorers like roc_auc and wrappers like BaggingClassifier reach for
-        before falling back to predict_proba.
+        Binary problems: one value per sample, positive where `predict` returns
+        classes_[1]. It is the log-odds of `predict_proba`. More classes: one column
+        per class, where `predict` returns the class with the highest score.
+
+        Scorers like roc_auc and wrappers like CalibratedClassifierCV use this
+        before predict_proba, and OneVsRestClassifier compares it with 0.
         """
-        proba = self.predict_proba(X)
-        if proba.shape[1] != 2:
-            raise AttributeError(
-                "decision_function is only defined for binary classification; "
-                f"this model was fitted with {proba.shape[1]} classes. "
-                "Use predict_proba instead."
-            )
-        return proba[:, 1]
+        scores = np.sum(self.predict(X, by_tree=True), axis=-1)
+        if scores.shape[1] == 2:
+            return scores[:, 1] - scores[:, 0]
+        return scores
 
 
 class FIGSCV(RuleInspectionMixin, BaseEstimator):
