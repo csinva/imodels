@@ -1,9 +1,11 @@
 import os
 import random
 import unittest
+import warnings
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from imodels.discretization.discretizer import BasicDiscretizer, RFDiscretizer
 
@@ -273,3 +275,53 @@ def test_reweight_n_bins_still_applies_at_fit():
     disc.fit(X, y)
     assert np.array_equal(np.asarray(disc.n_bins_), reallocated)
     assert np.sum(reallocated) == 4 * 4, 'total bins are preserved'
+
+
+@pytest.mark.parametrize('strategy, n_bins', [
+    ('uniform', 2), ('uniform', 4), ('uniform', 12),
+    ('quantile', 2), ('quantile', 4), ('quantile', 12),
+    ('kmeans', 2), ('kmeans', 4),
+])
+def test_transform_values_in_bins_empty_during_fit(strategy, n_bins):
+    """new data may fall in a bin that no training sample fell in
+
+    The one-hot encoder only knew the bins seen in fit, so transform raised
+    "Found unknown categories".
+    """
+    from imodels.discretization import ExtraBasicDiscretizer
+
+    # a gap between 3 and 100, and repeated values for the quantile strategy
+    X = pd.DataFrame({'a': [0., 0., 0., 0., 1., 2., 3., 100.], 'b': np.arange(8.)})
+    X_new = pd.DataFrame({'a': np.linspace(-10, 110, 200), 'b': np.arange(200.)})
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')  # sklearn warns about merged bins
+        ordinal = BasicDiscretizer(
+            n_bins=n_bins, dcols=['a'], strategy=strategy, encode='ordinal').fit(X)
+        basic = BasicDiscretizer(
+            n_bins=n_bins, dcols=['a'], strategy=strategy, onehot_drop=None).fit(X)
+        extra = ExtraBasicDiscretizer(
+            ['a'], n_bins=n_bins, strategy=strategy, onehot_drop=None).fit(X)
+
+    for disc in (basic, extra):
+        out = disc.transform(X_new)
+        assert list(out.columns) == list(disc.transform(X).columns)
+        onehot = out.drop(columns='b')
+        assert (onehot.sum(axis=1) == 1).all()
+
+    # each value is in the column of its own bin
+    bins = basic.transform(X_new).drop(columns='b').idxmax(axis=1)
+    assert list(bins) == [f'a_{i}' for i in ordinal.transform(X_new)['a']]
+
+
+def test_empty_bin_gets_its_own_column():
+    from imodels.discretization import ExtraBasicDiscretizer
+
+    X = pd.DataFrame({'a': [0., 1., 2., 3., 100.]})
+    X_new = pd.DataFrame({'a': [60.]})
+    out = BasicDiscretizer(n_bins=4, strategy='uniform').fit(X).transform(X_new)
+    assert out.to_dict('list') == {'a_0': [0], 'a_1': [0], 'a_2': [1], 'a_3': [0]}
+    out = ExtraBasicDiscretizer(['a'], n_bins=4, strategy='uniform').fit(X).transform(X_new)
+    assert out.to_dict('list') == {
+        'a_0.0_to_25.0': [0], 'a_25.0_to_50.0': [0],
+        'a_50.0_to_75.0': [1], 'a_75.0_to_100.0': [0]}

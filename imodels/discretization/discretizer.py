@@ -21,6 +21,11 @@ from sklearn. In particular, the following AbstractDiscretizer classes
 """
 
 
+def _bin_categories(n_bins):
+    """Bin labels per feature, in the order OneHotEncoder gives strings."""
+    return [np.unique(np.arange(n).astype(str)).astype(object) for n in n_bins]
+
+
 class AbstractDiscretizer(TransformerMixin, BaseEstimator):
     """
     Discretize numeric data into bins. Base class.
@@ -369,7 +374,9 @@ class ExtraBasicDiscretizer(TransformerMixin):
         disc_ordinal_df = pd.DataFrame(disc_ordinal_np, columns=self.dcols)
         disc_ordinal_df_str = disc_ordinal_df.astype(int).astype(str)
 
-        encoder = OneHotEncoder(drop=self.onehot_drop)  # , sparse=False)
+        # list every bin, as new data may fall in one that is empty in X
+        encoder = OneHotEncoder(categories=_bin_categories(discretizer.n_bins_),
+                                drop=self.onehot_drop)  # , sparse=False)
         encoder.fit(disc_ordinal_df_str)
         self.encoder_ = encoder
 
@@ -549,11 +556,29 @@ class BasicDiscretizer(AbstractDiscretizer):
 
         # fit onehot encoded X if specified
         if self.encode == "onehot":
-            onehot = OneHotEncoder(drop=self.onehot_drop)  # , sparse=False)
+            # list every bin, as new data may fall in one that is empty in X
+            categories = _bin_categories(discretizer.n_bins_)
+            if self.strategy == "quantile":
+                for col, bin_edges in self.manual_discretizer_.items():
+                    categories[self.dcols_.index(col)] = self._manual_bin_categories(bin_edges)
+            onehot = OneHotEncoder(categories=categories, drop=self.onehot_drop)
             onehot.fit(discretized_df.astype(str))
             self.onehot_ = onehot
 
         return self
+
+    def _manual_bin_categories(self, bin_edges):
+        """
+        All bins that _discretize_to_bins can return for bin_edges.
+
+        The bin only changes at an edge, so it is enough to look at the edges,
+        between them, and outside of them.
+        """
+        edges = np.unique(bin_edges)
+        points = np.concatenate([[edges[0] - 1], edges,
+                                 (edges[:-1] + edges[1:]) / 2, [edges[-1] + 1]])
+        bins = self._discretize_to_bins(points, bin_edges, keep_pointwise_bins=True)
+        return np.unique(bins.astype(str)).astype(object)
 
     def transform(self, X):
         """
