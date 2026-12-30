@@ -26,12 +26,15 @@ class OneRClassifier(GreedyRuleListClassifier):
         check_two_classes(self, y)
         X, y, feature_names = check_fit_arguments(self, X, y, feature_names)
 
+        # y is encoded as 0/1 from here on, so the keys of class_weight must be too
+        class_weight = self._encode_class_weight()
+
         ms = []
         accs = np.zeros(X.shape[1])
         for col_idx in progress_iter(range(X.shape[1]), verbose=self.verbose,
                                      desc='scoring features'):
             x = X[:, col_idx].reshape(-1, 1)
-            m = GreedyRuleListClassifier(max_depth=self.max_depth, class_weight=self.class_weight,
+            m = GreedyRuleListClassifier(max_depth=self.max_depth, class_weight=class_weight,
                                          criterion=self.criterion)
             feat_names_single = [self.feature_names_[col_idx]]
             m.fit(x, y, feature_names=feat_names_single)
