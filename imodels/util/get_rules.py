@@ -67,6 +67,7 @@ def get_rules(model, feature_names=None) -> pd.DataFrame:
     """
     for extractor in (_rules_from_wrapped_model,
                       _rules_from_rulefit,
+                      _rules_from_bayesian_rule_list,
                       _rules_from_rule_objects,
                       _rules_from_rule_dicts,
                       _rules_from_boosted_single_rules,
@@ -149,8 +150,17 @@ def _rules_from_rulefit(model, feature_names):
     return rules
 
 
+def _rules_from_bayesian_rule_list(model, feature_names):
+    """Bayesian rule lists, which store the probability of each entry in theta."""
+    if getattr(model, 'd_star', None) is None or not hasattr(model, 'theta'):
+        return None
+    # the last entry is the default rule
+    return pd.DataFrame({'rule': [str(rule) for rule in model.rules_] + ['else'],
+                         'prediction': model.theta})
+
+
 def _rules_from_rule_objects(model, feature_names):
-    """Rule sets and Bayesian rule lists, which store imodels Rule objects."""
+    """Rule sets, which store imodels Rule objects."""
     rules = getattr(model, 'rules_', None)
     if not rules or isinstance(rules[0], dict):
         return None

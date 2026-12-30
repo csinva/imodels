@@ -171,6 +171,9 @@ def gelmanrubin(res):
         s2_j = (1. / float(n - 1)) * s2_j
         W += s2_j
     W = W * (1. / float(m))
+    if W == 0:
+        # no chain ever left its first list, so there is no variance to compare
+        return np.nan
     # Next varhat
     varhat = ((n - 1) / float(n)) * W + (1. / float(n)) * B
     # And finally,
@@ -224,6 +227,9 @@ def get_point_estimate(permsdic, lhs_len, X, Y, alpha, nruleslen, maxlhs, lbda, 
     avglistlen = np.average(listlens)
     if verbose:
         print('Posterior average length:', avglistlen)
+    if len(rulesizes) == 0:
+        # every sampled list has only the default rule
+        return [0]
     try:
         avgrulesize = np.average(rulesizes)
         if verbose:
@@ -243,7 +249,7 @@ def get_point_estimate(permsdic, lhs_len, X, Y, alpha, nruleslen, maxlhs, lbda, 
                 d_t = Pickle.loads(perm)  # this is the antecedent list
 
                 # Check the list length
-                if len(d_t) >= minlen and len(d_t) <= maxlen:
+                if max(minlen, 2) <= len(d_t) <= maxlen:
 
                     # Check the rule size
                     rulesize = np.average([lhs_len[j] for j in d_t[:-1]])
@@ -256,6 +262,12 @@ def get_point_estimate(permsdic, lhs_len, X, Y, alpha, nruleslen, maxlhs, lbda, 
                         likelihoods.append(
                             fn_logposterior(d_t, R_t, N_t, alpha, logalpha_pmf, logbeta_pmf, maxlhs, beta_Z, nruleslen,
                                             lhs_len))
+        if len(d_ts) == 0:
+            # no sampled list has this length and width, so consider all of them
+            for perm in permsdic:
+                if permsdic[perm][1] > 0:
+                    d_ts.append(Pickle.loads(perm))
+                    likelihoods.append(permsdic[perm][0])
         likelihoods = np.array(likelihoods)
         d_star = d_ts[likelihoods.argmax()]
     except RuntimeWarning:
@@ -401,53 +413,30 @@ def initialize_d(X, Y, lbda, eta, lhs_len, maxlhs, nruleslen):
     return d_t, R_t, N_t
 
 
+def _move_probabilities(R_t, n_rules):
+    '''Probabilities of the moves [move, add, cut] for a list with R_t of the n_rules rules.
+    Every move that is possible is equally likely.
+    '''
+    possible = np.array([R_t > 1, R_t < n_rules, R_t > 0], dtype=float)
+    return possible / possible.sum()
+
+
 def proposal(d_t, R_t, X, Y, alpha):
     '''Propose a new d_star
     '''
     d_star = list(d_t)
     R_star = int(R_t)
-    # We begin with these as the move probabilities, but will renormalize as needed if certain moves are unavailable.
-    move_probs_default = np.array([0.3333333333, 0.3333333333, 0.3333333333])
-    # We have 3 moves: move, add, cut. Define the pdf for the probabilities of the moves, in that order:
-    if R_t == 0:
-        # List is empty. We must add.
-        move_probs = np.array([0., 1., 0.])
-        # This is an add transition. The probability of the reverse cut move is the prob of a list of len 1 having
-        # a cut (other option for list of len 1 is an add).
-        Jratios = np.array([0., move_probs_default[2] /
-                        float(move_probs_default[1] + move_probs_default[2]), 0.])
-    elif R_t == 1:
-        # List has one rule on it. We cannot move, must add or cut.
-        move_probs = np.array(move_probs_default)  # copy
-        move_probs[0] = 0.  # drop move move.
-        move_probs = move_probs / np.sum(move_probs)  # renormalize
-        # If add, probability of the reverse cut is the default cut probability
-        # If cut, probability of the reverse add is 1.
-        inv_move_probs = np.array([0., move_probs_default[2], 1.])
-        Jratios = np.zeros_like(move_probs)
-        Jratios[1:] = inv_move_probs[1:] / \
-            move_probs[1:]  # array elementwise division
-    elif R_t == len(d_t) - 1:
-        # List has all rules on it. We cannot add, must move or cut.
-        move_probs = np.array(move_probs_default)  # copy
-        move_probs[1] = 0.  # drop add move.
-        move_probs = move_probs / np.sum(move_probs)  # renormalize
-        # If move, probability of reverse move is move_probs[0], so Jratio = 1.
-        # if cut, probability of reverse add is move_probs_default
-        Jratios = np.array([1., 0., move_probs_default[1] / move_probs[2]])
-    elif R_t == len(d_t) - 2:
-        # List has all rules but 1 on it.
-        # Move probabilities are the default, but the inverse are a little different.
-        move_probs = np.array(move_probs_default)
-        # If move, probability of reverse move is still default, so Jratio = 1.
-        # if cut, probability of reverse add is move_probs_default[1],
-        # if add, probability of reverse cut is,
-        Jratios = np.array([1., move_probs_default[2] / float(move_probs_default[0] + move_probs_default[2]) / float(
-            move_probs_default[1]), move_probs_default[1] / float(move_probs_default[2])])
-    else:
-        move_probs = np.array(move_probs_default)
-        Jratios = np.array([1., move_probs[2] / float(move_probs[1]),
-                        move_probs[1] / float(move_probs[2])])
+    n_rules = len(d_t) - 1  # d_t also has the default rule
+    if n_rules == 0:
+        # the list with only the default rule is the only one there is
+        return d_star, 0., R_star, 'none'
+    move_probs = _move_probabilities(R_t, n_rules)
+    # Ratio of the probability of the reverse move to the probability of the move
+    Jratios = np.array([1., 0., 0.])
+    if R_t < n_rules:
+        Jratios[1] = _move_probabilities(R_t + 1, n_rules)[2] / move_probs[1]
+    if R_t > 0:
+        Jratios[2] = _move_probabilities(R_t - 1, n_rules)[1] / move_probs[2]
     u = np.random.random()
     # First we will find the indices for the insertion-deletion. indx1 is the item to be moved, indx2 is the new location
     if u < np.sum(move_probs[:1]):
