@@ -157,6 +157,14 @@ def _rules_from_rule_objects(model, feature_names):
 
     rows = []
     for rule in rules:
+        if isinstance(rule, list):
+            # BayesianRuleSet: names of binary features, ending in _neg if they have to be 0
+            rows.append({
+                'rule': ' and '.join(f"{name[:-len('_neg')]} <= 0.5" if name.endswith('_neg')
+                                     else f'{name} > 0.5' for name in rule),
+                'prediction': 1,
+            })
+            continue
         args = getattr(rule, 'args', None)
         rows.append({
             'rule': str(rule),

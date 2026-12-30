@@ -140,3 +140,27 @@ def test_brs_does_not_change_its_parameters():
     params = model.get_params()
     model.fit(X, y)
     assert model.get_params() == params
+
+
+@pytest.mark.parametrize("X", [
+    np.random.RandomState(0).randn(200, 5),
+    np.random.RandomState(0).randint(0, 5, (200, 5)),
+    np.random.RandomState(0).choice([-1, 1], (200, 5)),
+], ids=["continuous", "counts", "plus or minus one"])
+def test_brs_needs_binary_features(X):
+    """Other values used to give rules that match the wrong rows, or a misleading error"""
+    binary, y = _planted_data()
+    with pytest.raises(ValueError, match="needs binary features"):
+        BayesianRuleSetClassifier(**SMALL_BRS).fit(X, y)
+    model = BayesianRuleSetClassifier(**SMALL_BRS).fit(binary, y)
+    with pytest.raises(ValueError, match="needs binary features"):
+        model.predict(X)
+
+
+def test_brs_get_rules():
+    X, _ = _planted_data()
+    y = X[:, 0] & (1 - X[:, 1])
+    rules = BayesianRuleSetClassifier(**SMALL_BRS).fit(X, y).get_rules()
+    assert len(rules) == 1
+    assert set(rules["rule"][0].split(" and ")) == {"X0 > 0.5", "X1 <= 0.5"}
+    assert rules["prediction"][0] == 1

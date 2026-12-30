@@ -86,7 +86,8 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
         Parameters
         ----------
         X : array-like, shape = [n_samples, n_features]
-            Training data
+            Training data. All features must be binary (0 or 1), so discretize
+            numeric features first, for example with imodels.discretization.
         y : array_like, shape = [n_samples]
             Labels
 
@@ -100,6 +101,7 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
         self.attr_names = []
 
         X, y, feature_names = check_fit_arguments(self, X, y, feature_names)
+        self._check_binary_features(X)
         check_two_classes(self, y)
         rng = check_random_state(self.random_state)
 
@@ -198,6 +200,7 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
             df = pd.DataFrame(X, columns=self.attr_names_orig)
         else:
             df = X
+        self._check_binary_features(df)
         Z = [[]] * len(self.rules_)
         dfn = 1 - df  # df has negative associations
         dfn.columns = [name.strip() + '_neg' for name in df.columns]
@@ -209,6 +212,13 @@ class BayesianRuleSetClassifier(RuleSet, ClassifierMixin, BaseEstimator):
 
     def predict_proba(self, X):
         raise Exception('BOA does not support predicted probabilities.')
+
+    def _check_binary_features(self, X):
+        """The rules test whether a feature is 1 or 0, so other values would match no rule or a wrong one"""
+        if not np.isin(np.asarray(X), (0, 1)).all():
+            raise ValueError(
+                f"{type(self).__name__} needs binary features (0 or 1). Discretize numeric "
+                "features first, for example with imodels.discretization.BasicDiscretizer")
 
     def _set_pattern_space(self):
         """Compute the rule space from the levels in each attribute
