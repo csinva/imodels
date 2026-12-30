@@ -112,3 +112,15 @@ def generate_unsampled_indices(random_state, n_samples, n_samples_bootstrap):
     return _call_with_optional_sample_weight(
         _generate_unsampled_indices, random_state, n_samples, n_samples_bootstrap
     )
+
+
+def forest_sample_indices(forest, n_samples):
+    """Indices of the rows each tree of a forest was fit on, repeated as often as they were drawn.
+
+    They depend on `bootstrap`, `max_samples` and, from sklearn 1.9, on the sample weights.
+    """
+    if hasattr(forest, "estimators_samples_") and forest._n_samples == n_samples:  # since sklearn 1.4
+        return forest.estimators_samples_
+    if not getattr(forest, "bootstrap", False):
+        return [np.arange(n_samples)] * len(forest.estimators_)
+    return [generate_sample_indices(tree.random_state, n_samples, n_samples) for tree in forest.estimators_]

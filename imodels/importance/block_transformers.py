@@ -614,10 +614,13 @@ def _empty_or_constant(data_block):
     return data_block.shape[1] == 0 or max(data_block.std(axis=0)) == 0
 
 
-def _blocked_train_test_split(blocked_data, y, oob_seed):
+def _blocked_train_test_split(blocked_data, y, oob_seed, train_indices=None):
     n_samples = len(y)
-    train_indices = _generate_sample_indices(oob_seed, n_samples, n_samples)
-    test_indices = _generate_unsampled_indices(oob_seed, n_samples, n_samples)
+    if train_indices is None:
+        train_indices = _generate_sample_indices(oob_seed, n_samples, n_samples)
+        test_indices = _generate_unsampled_indices(oob_seed, n_samples, n_samples)
+    else:
+        test_indices = np.setdiff1d(np.arange(n_samples), train_indices)
     train_blocked_data, test_blocked_data = \
         blocked_data.train_test_split(train_indices, test_indices)
     if y.ndim > 1:

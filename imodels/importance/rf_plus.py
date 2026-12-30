@@ -13,6 +13,7 @@ from imodels.importance.ppms import PartialPredictionModelBase, GlmClassifierPPM
     RidgeRegressorPPM, LogisticClassifierPPM
 from imodels.importance.mdi_plus import ForestMDIPlus, \
     _get_default_sample_split, _validate_sample_split, _get_sample_split_data
+from imodels.util.sklearn_compat import forest_sample_indices
 
 class _RandomForestPlus(BaseEstimator):
     """
@@ -103,6 +104,7 @@ class _RandomForestPlus(BaseEstimator):
         self.transformers_ = []
         self.estimators_ = []
         self._tree_random_states = []
+        self._tree_sample_indices = []
         self.prediction_score_ = None
         self.mdi_plus_ = None
         self.mdi_plus_scores_ = None
@@ -133,7 +135,8 @@ class _RandomForestPlus(BaseEstimator):
                 y = self._y_encoder.fit_transform(y.reshape(-1, 1)).toarray()
         # fit model for each tree
         all_full_preds = []
-        for tree_model in self.rf_model.estimators_:
+        sample_indices = forest_sample_indices(self.rf_model, n_samples)
+        for tree_model, tree_sample_indices in zip(self.rf_model.estimators_, sample_indices):
             # get transformer
             if self.add_transformers is None:
                 if self.include_raw:
@@ -151,13 +154,15 @@ class _RandomForestPlus(BaseEstimator):
             blocked_data = transformer.fit_transform(X_array, center=self.center, normalize=self.normalize)
             # do sample split
             train_blocked_data, test_blocked_data, y_train, y_test, test_indices = \
-                _get_sample_split_data(blocked_data, y, tree_model.random_state, self.sample_split)
+                _get_sample_split_data(blocked_data, y, tree_model.random_state, self.sample_split,
+                                       tree_sample_indices)
             # fit prediction model
             if train_blocked_data.get_all_data().shape[1] != 0:  # if tree has >= 1 split
                 self.prediction_model.fit(train_blocked_data.get_all_data(), y_train, **kwargs)
                 self.estimators_.append(copy.deepcopy(self.prediction_model))
                 self.transformers_.append(copy.deepcopy(transformer))
                 self._tree_random_states.append(tree_model.random_state)
+                self._tree_sample_indices.append(tree_sample_indices)
 
                 # get full predictions
                 pred_func = self._get_pred_func()
@@ -343,7 +348,8 @@ class _RandomForestPlus(BaseEstimator):
                                          mode=mode,
                                          task=self._task,
                                          center=self.center,
-                                         normalize=self.normalize)
+                                         normalize=self.normalize,
+                                         tree_sample_indices=self._tree_sample_indices)
             self.mdi_plus_ = mdi_plus_obj
             mdi_plus_scores = mdi_plus_obj.get_scores(X_array, y)
             if self.feature_names_ is not None:
