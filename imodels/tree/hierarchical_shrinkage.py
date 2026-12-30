@@ -1,3 +1,4 @@
+import inspect
 from copy import deepcopy
 from typing import List
 
@@ -8,7 +9,7 @@ from sklearn.model_selection import KFold
 from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier, export_text
 from sklearn.ensemble import GradientBoostingClassifier
 
-from sklearn.utils.validation import check_is_fitted
+from sklearn.utils.validation import _check_sample_weight, check_is_fitted
 
 from imodels.util import checks
 from imodels.util.arguments import check_fit_arguments, check_predict_X
@@ -20,6 +21,24 @@ from imodels.util.progress import progress_iter
 def _as_arrays(X, y):
     """Convert X, y to numpy arrays so that they can be indexed by CV folds."""
     return np.asarray(X), np.asarray(y)
+
+
+def _weighted_rows(X, y, sample_weight):
+    """The rows to cross-validate on and their weights: rows without weight take no part."""
+    if sample_weight is None:
+        return X, y, None
+    sample_weight = _check_sample_weight(sample_weight, X)
+    used = sample_weight > 0
+    return X[used], y[used], sample_weight[used]
+
+
+def _weighted_score(scorer, *args, sample_weight=None):
+    """Call a scorer or metric, with the weights if there are any and it can use them."""
+    if sample_weight is not None:
+        params = inspect.signature(scorer).parameters.values()
+        if any(p.name == "sample_weight" or p.kind == p.VAR_KEYWORD for p in params):
+            return scorer(*args, sample_weight=sample_weight)
+    return scorer(*args)
 
 
 def _values_are_normalized(tree):
@@ -544,8 +563,8 @@ class HSTreeClassifierCV(HSTreeClassifier):
             return deepcopy(d)
         return d
 
-    def fit(self, X, y, *args, **kwargs):
-        X_arr, y_arr = _as_arrays(X, y)
+    def fit(self, X, y, sample_weight=None, *args, **kwargs):
+        X_arr, y_arr, weight = _weighted_rows(*_as_arrays(X, y), sample_weight)
         self.scores_ = [[] for _ in self.reg_param_list]
         scorer = kwargs.pop("scoring", self.scoring)
         if scorer is None:
@@ -556,19 +575,20 @@ class HSTreeClassifierCV(HSTreeClassifier):
                 desc='cross-validating'):
             X_out, y_out = X_arr[test_index, :], y_arr[test_index]
             X_in, y_in = X_arr[train_index, :], y_arr[train_index]
+            w_out, w_in = (None, None) if weight is None else (weight[test_index], weight[train_index])
             base_est = deepcopy(self.estimator_)
-            base_est.fit(X_in, y_in)
+            base_est.fit(X_in, y_in, sample_weight=w_in)
             for i, reg_param in enumerate(self.reg_param_list):
                 # shrinkage is post-hoc, so shrink a copy of the tree fitted
                 # above rather than refitting it for every reg_param
                 est_hs = HSTreeClassifier(
                     deepcopy(base_est), reg_param, self.shrinkage_scheme_)
-                self.scores_[i].append(
-                    scorer(y_out, est_hs.predict_proba(X_out)))
+                self.scores_[i].append(_weighted_score(
+                    scorer, y_out, est_hs.predict_proba(X_out), sample_weight=w_out))
         self.scores_ = [np.mean(s) for s in self.scores_]
         cv_criterion = _get_cv_criterion(scorer, classes=np.unique(y_arr))
         self.reg_param = np.asarray(self.reg_param_list)[cv_criterion(self.scores_)]
-        return super().fit(X=X, y=y, *args, **kwargs)
+        return super().fit(X, y, sample_weight, *args, **kwargs)
 
     def __repr__(self):
         attr_list = [
@@ -672,8 +692,8 @@ class HSTreeRegressorCV(HSTreeRegressor):
             return deepcopy(d)
         return d
 
-    def fit(self, X, y, *args, **kwargs):
-        X_arr, y_arr = _as_arrays(X, y)
+    def fit(self, X, y, sample_weight=None, *args, **kwargs):
+        X_arr, y_arr, weight = _weighted_rows(*_as_arrays(X, y), sample_weight)
         self.scores_ = [[] for _ in self.reg_param_list]
         kf = KFold(n_splits=self.cv)
         scorer = kwargs.pop("scoring", self.scoring)
@@ -684,18 +704,20 @@ class HSTreeRegressorCV(HSTreeRegressor):
                 desc='cross-validating'):
             X_out, y_out = X_arr[test_index, :], y_arr[test_index]
             X_in, y_in = X_arr[train_index, :], y_arr[train_index]
+            w_out, w_in = (None, None) if weight is None else (weight[test_index], weight[train_index])
             base_est = deepcopy(self.estimator_)
-            base_est.fit(X_in, y_in)
+            base_est.fit(X_in, y_in, sample_weight=w_in)
             for i, reg_param in enumerate(self.reg_param_list):
                 # shrinkage is post-hoc, so shrink a copy of the tree fitted
                 # above rather than refitting it for every reg_param
                 est_hs = HSTreeRegressor(
                     deepcopy(base_est), reg_param, self.shrinkage_scheme_)
-                self.scores_[i].append(scorer(y_out, est_hs.predict(X_out)))
+                self.scores_[i].append(_weighted_score(
+                    scorer, y_out, est_hs.predict(X_out), sample_weight=w_out))
         self.scores_ = [np.mean(s) for s in self.scores_]
         cv_criterion = _get_cv_criterion(scorer)
         self.reg_param = np.asarray(self.reg_param_list)[cv_criterion(self.scores_)]
-        return super().fit(X=X, y=y, *args, **kwargs)
+        return super().fit(X, y, sample_weight, *args, **kwargs)
 
     def __repr__(self):
         attr_list = [
