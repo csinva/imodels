@@ -69,6 +69,14 @@ def test_intercept_belongs_to_the_rounded_coefficients(weighted):
     assert np.average(y - model.predict(X), weights=weights) == pytest.approx(0, abs=1e-6)
 
 
+def test_regressor_accepts_one_weight_for_all_rows():
+    rng = np.random.RandomState(0)
+    X = rng.randn(100, 2)
+    y = 5 + 3 * X[:, 0] + 0.1 * rng.randn(100)
+    one, ones = SLIMRegressor().fit(X, y, 0.5), SLIMRegressor().fit(X, y, np.full(100, 0.5))
+    np.testing.assert_allclose(one.predict(X), ones.predict(X))
+
+
 def _patch_solver(monkeypatch, solution):
     """Make cvxpy return `solution`, since integer solvers are optional"""
     cp = pytest.importorskip('cvxpy')
