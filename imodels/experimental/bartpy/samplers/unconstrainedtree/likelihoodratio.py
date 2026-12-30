@@ -95,37 +95,40 @@ class UniformTreeMutationLikelihoodRatio(TreeMutationLikelihoodRatio):
         return (new_model_l - old_model_l), (new_model_l, old_model_l)
 
     def log_grow_transition_ratio(self, tree: Tree, mutation: GrowMutation):
-        prob_prune_selected = - np.log(n_prunable_decision_nodes(tree) + 1)
-        prob_grow_selected = log_probability_split_within_tree(tree, mutation)
+        # the reverse move prunes the new node. Its parent can then no longer be pruned
+        children = mutation.updated_node.left_child, mutation.updated_node.right_child
+        n_splittable_after = (n_splittable_leaf_nodes(tree) - 1
+                              + sum(child.is_splittable() for child in children))
+        n_prunable_after = (n_prunable_decision_nodes(tree) + 1
+                            - has_prunable_parent(tree, mutation.existing_node))
 
-        prob_selection_ratio = prob_prune_selected - prob_grow_selected
-        prune_grow_ratio = np.log(self.prob_method[1] / self.prob_method[0])
-
-        numerator = prob_prune_selected
-        denominator = prob_grow_selected
-
-        # return prune_grow_ratio + prob_selection_ratio
+        numerator = (self.log_prune_probability(n_splittable_after)
+                     - np.log(n_prunable_after))
+        denominator = (self.log_grow_probability(n_prunable_decision_nodes(tree))
+                       + log_probability_split_within_tree(tree, mutation))
         return numerator - denominator, (numerator, denominator)
 
     def log_prune_transition_ratio(self, tree: Tree, mutation: PruneMutation):
-        if n_splittable_leaf_nodes(tree) == 1:
-            prob_grow_node_selected = - np.inf  # Infinitely unlikely to be able to prune a null tree
-        else:
-            prob_grow_node_selected = - np.log(n_splittable_leaf_nodes(tree) - 1)
+        # the reverse move splits the node that replaces the two leaves
+        children = mutation.existing_node.left_child, mutation.existing_node.right_child
+        n_splittable_after = (n_splittable_leaf_nodes(tree) + 1
+                              - sum(child.is_splittable() for child in children))
+        n_prunable_after = len(tree.decision_nodes) - 1  # only whether it is 0 matters here
         prob_split = log_probability_split_within_node(GrowMutation(mutation.updated_node, mutation.existing_node))
-        prob_grow_selected = prob_grow_node_selected + prob_split
 
-        prob_prune_selected = - np.log(n_prunable_decision_nodes(tree))
-
-        prob_selection_ratio = prob_grow_selected - prob_prune_selected
-        grow_prune_ratio = np.log(self.prob_method[0] / self.prob_method[1])
-
-        numerator = prob_grow_selected
-        denominator = prob_prune_selected
-
-        # return grow_prune_ratio + prob_selection_ratio
-
+        numerator = (self.log_grow_probability(n_prunable_after)
+                     - np.log(n_splittable_after) + prob_split)
+        denominator = (self.log_prune_probability(n_splittable_leaf_nodes(tree))
+                       - np.log(n_prunable_decision_nodes(tree)))
         return numerator - denominator, (numerator, denominator)
+
+    def log_grow_probability(self, n_prunable: int) -> float:
+        """Log probability of proposing to grow, which is certain if there is nothing to prune"""
+        return np.log(self.prob_method[0] / sum(self.prob_method)) if n_prunable > 0 else 0.
+
+    def log_prune_probability(self, n_splittable: int) -> float:
+        """Log probability of proposing to prune, which is certain if no leaf can be split"""
+        return np.log(self.prob_method[1] / sum(self.prob_method)) if n_splittable > 0 else 0.
 
     @staticmethod
     def log_tree_ratio_grow(model: Model, tree: Tree, proposal: GrowMutation):
@@ -134,7 +137,7 @@ class UniformTreeMutationLikelihoodRatio(TreeMutationLikelihoodRatio):
         prob_left_not_split = log_probability_node_not_split(model, proposal.updated_node.left_child)
         prob_right_not_split = log_probability_node_not_split(model, proposal.updated_node.right_child)
         prob_updated_node_split = log_probability_node_split(model, proposal.updated_node)
-        prob_chosen_split = log_probability_split_within_tree(tree, proposal)
+        prob_chosen_split = log_probability_split_within_node(proposal)
         numerator = prob_left_not_split + prob_right_not_split + prob_updated_node_split + prob_chosen_split
 
         return numerator - denominator, (numerator, denominator)
@@ -144,7 +147,7 @@ class UniformTreeMutationLikelihoodRatio(TreeMutationLikelihoodRatio):
         numerator = log_probability_node_not_split(model, proposal.updated_node)
 
         prob_left_not_split = log_probability_node_not_split(model, proposal.existing_node.left_child)
-        prob_right_not_split = log_probability_node_not_split(model, proposal.existing_node.left_child)
+        prob_right_not_split = log_probability_node_not_split(model, proposal.existing_node.right_child)
         prob_updated_node_split = log_probability_node_split(model, proposal.existing_node)
         prob_chosen_split = log_probability_split_within_node(
             GrowMutation(proposal.updated_node, proposal.existing_node))
@@ -167,6 +170,15 @@ def n_splittable_leaf_nodes(tree: Tree) -> int:
     i.e. how many leaf nodes have more than one distinct values in their covariate matrix
     """
     return len(tree.splittable_leaf_nodes)
+
+
+def has_prunable_parent(tree: Tree, node: LeafNode) -> bool:
+    """
+    Whether the parent of a leaf node can be pruned
+    i.e. whether its sibling is a leaf node too
+    """
+    return any(node is parent.left_child or node is parent.right_child
+               for parent in tree.prunable_decision_nodes)
 
 
 def log_probability_split_within_tree(tree: Tree, mutation: GrowMutation) -> float:

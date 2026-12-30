@@ -21,17 +21,7 @@ def is_not_constant(series: np.ndarray) -> bool:
     bool
         True if more than one distinct value found
     """
-    if len(series) <= 1:
-        return False
-    first_value = None
-    for i in range(1, len(series)):
-        # if not series.mask[i] and series.data[i] != first_value:
-        if series[i] != first_value:
-            if first_value is None:
-                first_value = series.data[i]
-            else:
-                return True
-    return False
+    return len(series) > 1 and bool(np.any(series != series[0]))
 
 
 def ensure_numpy_array(X: Union[np.ndarray, pd.DataFrame]) -> np.ndarray:

@@ -38,6 +38,8 @@ class UnconstrainedTreeMutationSampler(Sampler):
         self._scalar_sampler = scalar_sampler
 
     def sample(self, model: Model, tree: Tree) -> (Optional[TreeMutation], float):
+        if not tree.splittable_leaf_nodes and not tree.decision_nodes:
+            return None, 0, 0  # all features are constant, so there is only one tree
         proposal = self.proposer.propose(tree)
         ratio, (l_new, l_old), (prob_new, prob_old) = self.likelihood_ratio.log_probability_ratio(model, tree, proposal)
         if self._scalar_sampler.sample() < ratio:
