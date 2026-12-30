@@ -189,7 +189,7 @@ class _Binarizer:
                     out[:, kinds["missing"][0][0]] = miss
                 if "eq_str" in kinds:
                     pos, levels = map(list, zip(*kinds["eq_str"]))
-                    codes = pd.Categorical(_levels(col), categories=levels).codes.copy()
+                    codes = pd.Index(levels, dtype=object).get_indexer(_levels(col))  # -1 for other values
                     codes[miss] = -1  # a missing value is no level, even one whose string form is a level
                     out[:, _block(pos)] = codes[:, None] == np.arange(len(levels))[None, :]
                 continue
@@ -292,6 +292,8 @@ class FastRiskScoreClassifier(TextMixin, ClassifierMixin, BaseEstimator):
         if sparse.issparse(X):
             raise TypeError(f"{type(self).__name__} does not support sparse X; pass a dense array "
                             "(X.toarray()) or a DataFrame")
+        if isinstance(X, (list, tuple)) and np.asarray(X).dtype.kind == "U":
+            X = np.array(X, dtype=object)  # otherwise numbers next to text become text
         return check_array(X, dtype=None, accept_sparse=False, **_finite_check_kwarg(True))
 
     def fit(self, X, y, feature_names=None):
@@ -305,7 +307,8 @@ class FastRiskScoreClassifier(TextMixin, ClassifierMixin, BaseEstimator):
             self.feature_names_ = [str(c) for c in X.columns]
         else:
             X = self._array(X)
-            frame = pd.DataFrame(X)
+            # an array of mixed columns has one dtype, so find out which columns are numeric
+            frame = pd.DataFrame(X).infer_objects()
             if feature_names is not None and len(feature_names) != X.shape[1]:
                 raise ValueError(f"feature_names has {len(feature_names)} names but X has {X.shape[1]} columns")
             self.feature_names_ = [str(c) for c in feature_names] if feature_names is not None else \
