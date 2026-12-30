@@ -57,6 +57,26 @@ def test_no_warning_when_coefficients_survive():
     assert np.count_nonzero(model.model_.coef_) > 0
 
 
+@pytest.mark.parametrize('weighted', [False, True])
+def test_intercept_belongs_to_the_rounded_coefficients(weighted):
+    """The intercept was fitted before rounding, so features far from zero shifted every prediction"""
+    rng = np.random.RandomState(0)
+    X = rng.normal([50, 170, 2000], [10, 8, 5], size=(300, 3))  # e.g. weight, height and year
+    y = X @ [0.6, 1.4, 0.3] + rng.normal(size=300)
+    weights = rng.rand(300) if weighted else None
+    model = SLIMRegressor().fit(X, y, sample_weight=weights)
+    assert model.score(X, y) > 0.7
+    assert np.average(y - model.predict(X), weights=weights) == pytest.approx(0, abs=1e-6)
+
+
+def test_regressor_accepts_one_weight_for_all_rows():
+    rng = np.random.RandomState(0)
+    X = rng.randn(100, 2)
+    y = 5 + 3 * X[:, 0] + 0.1 * rng.randn(100)
+    one, ones = SLIMRegressor().fit(X, y, 0.5), SLIMRegressor().fit(X, y, np.full(100, 0.5))
+    np.testing.assert_allclose(one.predict(X), ones.predict(X))
+
+
 def _patch_solver(monkeypatch, solution):
     """Make cvxpy return `solution`, since integer solvers are optional"""
     cp = pytest.importorskip('cvxpy')
