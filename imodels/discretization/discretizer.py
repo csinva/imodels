@@ -4,8 +4,9 @@ import numpy as np
 import scipy.sparse
 import pandas as pd
 from pandas.api.types import is_numeric_dtype
-from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.exceptions import NotFittedError
 from sklearn.preprocessing import KBinsDiscretizer, OneHotEncoder
 from sklearn.utils.validation import check_is_fitted, check_array
 
@@ -601,7 +602,8 @@ class RFDiscretizer(AbstractDiscretizer):
     Parameters
     ----------
     rf_model : RandomForestClassifer() or RandomForestRegressor()
-        RF model from which to extract splits for discretization.
+        RF model from which to extract splits for discretization. A fitted
+        model is used as it is; an unfitted one is cloned and fitted.
         Default is RandomForestClassifer(n_estimators = 500) or
         RandomForestRegressor(n_estimators = 500)
 
@@ -654,6 +656,9 @@ class RFDiscretizer(AbstractDiscretizer):
 
     Attributes
     ----------
+    rf_model_ : RandomForestClassifer() or RandomForestRegressor()
+        The fitted RF model that the splits come from
+
     rf_splits : dictionary where
         key = feature name
         value = array of all RF split threshold values
@@ -684,8 +689,7 @@ class RFDiscretizer(AbstractDiscretizer):
                          onehot_drop=onehot_drop)
         self.backup_strategy = backup_strategy
         self.rf_model = rf_model
-        if rf_model is None:
-            self.classification = classification
+        self.classification = classification
 
     def _validate_args(self):
         """
@@ -714,7 +718,7 @@ class RFDiscretizer(AbstractDiscretizer):
         """
 
         rule_dict = {}
-        for model in self.rf_model.estimators_:
+        for model in self.rf_model_.estimators_:
             tree = model.tree_
             tree_it = enumerate(zip(tree.children_left,
                                     tree.children_right,
@@ -754,18 +758,21 @@ class RFDiscretizer(AbstractDiscretizer):
             if y is None:
                 raise ValueError("Must provide y if rf_model is not given.")
             if self.classification:
-                self.rf_model = RandomForestClassifier(n_estimators=500)
+                rf_model = RandomForestClassifier(n_estimators=500)
             else:
-                self.rf_model = RandomForestRegressor(n_estimators=500)
-            self.rf_model.fit(X, y)
+                rf_model = RandomForestRegressor(n_estimators=500)
+            self.rf_model_ = rf_model.fit(X, y)
 
         else:
-            # provided rf model has not yet been trained
-            if not check_is_fitted(self.rf_model):
+            try:
+                check_is_fitted(self.rf_model)
+                self.rf_model_ = self.rf_model
+            except NotFittedError:
+                # provided rf model has not yet been trained
                 if y is None:
                     raise ValueError(
                         "Must provide y if rf_model has not been trained.")
-                self.rf_model.fit(X, y)
+                self.rf_model_ = clone(self.rf_model).fit(X, y)
 
         # get all random forest split points
         self.rf_splits = self._get_rf_splits(list(X.columns))
@@ -811,7 +818,7 @@ class RFDiscretizer(AbstractDiscretizer):
         if by == "nsplits":
             # each col gets at least 2 bins; remaining bins get
             # reallocated based on number of RF splits using that feature
-            n_rules = np.array([len(self.rf_splits[col])
+            n_rules = np.array([len(self.rf_splits.get(col, []))
                                for col in self.dcols_])
             self.n_bins = np.round(n_rules / n_rules.sum() *
                                    (total_bins - 2 * len(self.dcols_))) + 2

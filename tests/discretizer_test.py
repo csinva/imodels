@@ -4,6 +4,9 @@ import unittest
 
 import numpy as np
 import pandas as pd
+import pytest
+from sklearn.base import clone
+from sklearn.ensemble import RandomForestClassifier
 
 from imodels.discretization.discretizer import BasicDiscretizer, RFDiscretizer
 
@@ -273,3 +276,66 @@ def test_reweight_n_bins_still_applies_at_fit():
     disc.fit(X, y)
     assert np.array_equal(np.asarray(disc.n_bins_), reallocated)
     assert np.sum(reallocated) == 4 * 4, 'total bins are preserved'
+
+
+def _rf_discretizer_data():
+    rng = np.random.RandomState(0)
+    X = pd.DataFrame(rng.randn(200, 3), columns=list('abc'))
+    y = (X['a'] > 0).astype(int)
+    return X, y
+
+
+def test_rf_discretizer_uses_fitted_forest():
+    """a fitted rf_model provides the splits, and is neither refitted nor changed"""
+    X, y = _rf_discretizer_data()
+    rf = RandomForestClassifier(n_estimators=5, random_state=0).fit(X, y)
+    trees = rf.estimators_
+    splits = np.concatenate([
+        t.tree_.threshold[t.tree_.feature == 0] for t in trees])
+
+    # y is documented as required only for an unfitted rf_model
+    disc = RFDiscretizer(rf_model=rf, n_bins=3).fit(X)
+    assert rf.estimators_ is trees
+    assert np.array_equal(np.sort(disc.rf_splits['a']), np.sort(splits))
+
+    # y is not used if it is given
+    other = RFDiscretizer(rf_model=rf, n_bins=3).fit(X, 1 - y)
+    assert rf.estimators_ is trees
+    assert other.rf_splits == disc.rf_splits
+
+
+def test_rf_discretizer_fits_unfitted_forest():
+    X, y = _rf_discretizer_data()
+    rf = RandomForestClassifier(n_estimators=5, random_state=0)
+
+    disc = RFDiscretizer(rf_model=rf, n_bins=3)
+    with pytest.raises(ValueError, match='Must provide y'):
+        disc.fit(X)
+    assert disc.fit_transform(X, y).shape[0] == 200
+    assert len(disc.rf_model_.estimators_) == 5
+    assert not hasattr(rf, 'estimators_')
+
+
+def test_rf_discretizer_refits_default_forest():
+    """fitting on new data must not reuse the splits of the old data"""
+    X, y = _rf_discretizer_data()
+    disc = RFDiscretizer(n_bins=3, classification=True).fit(X, y)
+    disc.fit(X + 100, y)
+    assert disc.rf_model is None
+    assert min(disc.rf_splits['a']) > 50
+
+
+def test_rf_discretizer_clone_with_forest():
+    disc = RFDiscretizer(rf_model=RandomForestClassifier(), n_bins=3)
+    assert clone(disc).get_params()['n_bins'] == 3
+
+
+def test_reweight_n_bins_with_unused_feature():
+    """a column without any split in the forest gets the minimum of 2 bins"""
+    X, y = _rf_discretizer_data()
+    rf = RandomForestClassifier(
+        n_estimators=3, max_depth=1, max_features=None, random_state=0).fit(X, y)
+
+    disc = RFDiscretizer(rf_model=rf, n_bins=4)
+    disc.reweight_n_bins(X)
+    assert disc.n_bins.tolist() == [8, 2, 2]
