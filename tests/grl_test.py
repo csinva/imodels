@@ -63,6 +63,26 @@ class TestGRL(unittest.TestCase):
             np.testing.assert_array_equal(
                 unlimited.predict(X), cls(max_depth=100).fit(X, y).predict(X))
 
+    def test_class_weight_uses_the_labels_of_y(self):
+        '''OneR passed encoded labels on with the original class_weight, which raised'''
+        rng = np.random.RandomState(0)
+        X = rng.randn(200, 3)
+        y = (X[:, 1] + rng.randn(200) > 1).astype(int)
+        for cls in (GreedyRuleListClassifier, OneRClassifier):
+            expected = cls(class_weight={0: 1, 1: 8}).fit(X, y).predict_proba(X)
+            assert not np.array_equal(expected, cls().fit(X, y).predict_proba(X))
+            for labels in (['no', 'yes'], [1, 2], [-1, 1]):
+                m = cls(class_weight={labels[0]: 1, labels[1]: 8})
+                m.fit(X, np.array(labels)[y])
+                np.testing.assert_array_equal(m.predict_proba(X), expected)
+                assert set(m.predict(X)) <= set(labels)
+
+    def test_one_r_class_weight_unknown_label_raises(self):
+        X = np.array([[0.0], [1.0], [2.0], [3.0]])
+        y = np.array(['no', 'no', 'yes', 'yes'])
+        with self.assertRaisesRegex(ValueError, "maybe"):
+            OneRClassifier(class_weight={'no': 1, 'maybe': 2}).fit(X, y)
+
 
 def test_breast_cancer():
     np.random.seed(13)
