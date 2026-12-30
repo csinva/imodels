@@ -4,7 +4,7 @@ import warnings
 
 import numpy as np
 import pytest
-from sklearn.datasets import load_breast_cancer
+from sklearn.datasets import load_breast_cancer, load_iris
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
@@ -88,3 +88,37 @@ def test_regressor_weights_are_not_squared(monkeypatch):
     SLIMRegressor(alpha=0).fit(X, y, sample_weight=weights)
     expected = np.sum(weights * (X @ coef - y) ** 2)
     assert problems[0].objective.value == pytest.approx(expected)
+
+
+def test_classifier_intercept_belongs_to_the_rounded_coefficients():
+    """Rounding the coefficient of a feature far from zero shifts all scores, unless the intercept follows"""
+    rng = np.random.RandomState(0)
+    year = rng.randint(1950, 2020, 2000)
+    group = rng.randint(0, 2, 2000)
+    logits = 0.08 * (year - 1985) + 3.4 * group - 1.7
+    y = (rng.rand(2000) < 1 / (1 + np.exp(-logits))).astype(int)
+    X = np.column_stack([year * 10, group])
+    for sample_weight in [None, np.where(y == 1, 3., 1.)]:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            model = SLIMClassifier(alpha=1e-3).fit(X, y, sample_weight=sample_weight)
+        assert model.model_.coef_.tolist() == [[0, 3]]
+        # the maximum likelihood intercept makes the mean probability equal the share of positives
+        mean_prob = np.average(model.predict_proba(X)[:, 1], weights=sample_weight)
+        assert mean_prob == pytest.approx(np.average(y, weights=sample_weight), abs=1e-6)
+
+
+def test_multiclass_classifier_without_scaling():
+    X, y = load_iris(return_X_y=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        model = SLIMClassifier().fit(X, y)
+    assert model.score(X, y) > 0.9  # was 0.69
+
+
+def test_classifier_is_never_worse_than_using_no_feature():
+    X, y = load_breast_cancer(return_X_y=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        model = SLIMClassifier().fit(X, y)
+    assert model.score(X, y) >= max(y.mean(), 1 - y.mean())

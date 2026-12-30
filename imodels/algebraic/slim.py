@@ -15,6 +15,8 @@ import warnings
 from imodels.util.sklearn_compat import _logistic_regression
 
 import numpy as np
+from scipy.optimize import brentq
+from scipy.special import expit, log_softmax, logit, logsumexp
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from sklearn.linear_model import LinearRegression, Lasso, LogisticRegression
 from sklearn.utils.multiclass import check_classification_targets
@@ -41,6 +43,42 @@ def _warn_if_rounding_collapsed(coef, rounded):
             "scales collapse when rounded; scale X first (for example with "
             "sklearn.preprocessing.StandardScaler)."
         )
+
+
+def _fit_intercept(scores, y, sample_weight=None):
+    """Most likely intercept of a logistic model whose coefficients are fixed, and its loss.
+
+    Parameters
+    ----------
+    scores : array of shape (n_samples, 1) or (n_samples, n_classes)
+        X @ coef.T
+    y : array of shape (n_samples,)
+        Class indices
+    """
+    weights = np.ones(len(y)) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+    total_weight = weights.sum()
+    weights = weights / total_weight
+    binary = scores.shape[1] == 1
+    if binary:
+        scores = np.hstack([np.zeros_like(scores), scores])
+
+    # The likelihood is concave, so optimize one class at a time, keeping the first at 0.
+    # At the optimum the mean probability of a class is its share of the samples.
+    intercept = np.zeros(scores.shape[1])
+    for _ in range(100):
+        previous = intercept.copy()
+        for k in range(1, len(intercept)):
+            others = np.delete(scores + intercept, k, axis=1)
+            offset = scores[:, k] - logsumexp(others, axis=1)
+            share = np.clip(weights[y == k].sum(), 1e-9, 1 - 1e-9)
+            intercept[k] = brentq(lambda b: weights @ expit(offset + b) - share,
+                                  logit(share) - offset.max() - 1,
+                                  logit(share) - offset.min() + 1)
+        if np.abs(intercept - previous).max() < 1e-6:
+            break
+    log_probs = log_softmax(scores + intercept, axis=1)[np.arange(len(y)), y]
+    loss = -total_weight * (weights @ log_probs)
+    return intercept[1:] if binary else intercept - intercept.mean(), loss
 
 
 class SLIMRegressor(TextMixin, RegressorMixin, BaseEstimator):
@@ -197,8 +235,15 @@ class SLIMClassifier(TextMixin, ClassifierMixin, BaseEstimator):
         m.fit(X, y, sample_weight=sample_weight)
         rounded = np.round(m.coef_).astype(int)
         _warn_if_rounding_collapsed(m.coef_, rounded)
+        # not m.intercept_, which belongs to the coefficients before rounding
+        intercept, loss = _fit_intercept(X @ rounded.T, y, sample_weight)
+        # rounding can leave coefficients that are worse than using no feature at all
+        zeros = np.zeros_like(rounded)
+        intercept_zeros, loss_zeros = _fit_intercept(X @ zeros.T, y, sample_weight)
+        if loss_zeros < loss + self.alpha * np.abs(rounded).sum():
+            rounded, intercept = zeros, intercept_zeros
         self.model_.coef_ = rounded
-        self.model_.intercept_ = m.intercept_
+        self.model_.intercept_ = intercept
 
     def predict(self, X):
         check_is_fitted(self)
