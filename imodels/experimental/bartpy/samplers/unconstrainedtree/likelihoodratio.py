@@ -18,32 +18,19 @@ def log_grow_ratio(combined_node: LeafNode, left_node: LeafNode, right_node: Lea
     n_l = left_node.data.X.n_obsv
     n_r = right_node.data.X.n_obsv
 
-    # first_term = (var * (var + n * sigma_mu)) / ((var + n_l * var_mu) * (var + n_r * var_mu))
-    # first_term = np.log(np.sqrt(first_term))
-
     combined_y_sum = combined_node.data.y.summed_y()
     left_y_sum = left_node.data.y.summed_y()
     right_y_sum = right_node.data.y.summed_y()
 
-    left_resp_contribution = np.square(left_y_sum) / (var + n_l * sigma_mu)
-    right_resp_contribution = np.square(right_y_sum) / (var + n_r * sigma_mu)
-    combined_resp_contribution = np.square(combined_y_sum) / (var + n * sigma_mu)
+    def log_marginal_likelihood(y_sum, n_obsv):
+        # of a leaf with its value integrated out, without the terms that cancel in the ratio
+        return (0.5 * np.log(var / (var + n_obsv * var_mu))
+                + var_mu * np.square(y_sum) / (2 * var * (var + n_obsv * var_mu)))
 
-    # resp_contribution = left_resp_contribution + right_resp_contribution - combined_resp_contribution
-
-    numerator_first = np.log(np.sqrt(((var + n_l * var_mu) * (var + n_r * var_mu))))
-    numerator_second = (var_mu / (2 * var)) * (left_resp_contribution + right_resp_contribution)
-
-    big_model_l = numerator_first + numerator_second
-
-    denominator_first = np.log(np.sqrt((var * (var + n * var_mu))))
-    denominator_second = (var_mu / (2 * var)) * combined_resp_contribution
-
-    small_model_l = denominator_first + denominator_second
+    big_model_l = log_marginal_likelihood(left_y_sum, n_l) + log_marginal_likelihood(right_y_sum, n_r)
+    small_model_l = log_marginal_likelihood(combined_y_sum, n)
 
     return big_model_l, small_model_l
-
-    # return first_term + ((var_mu / (2 * var)) * resp_contribution)
 
 
 class UniformTreeMutationLikelihoodRatio(TreeMutationLikelihoodRatio):

@@ -363,16 +363,16 @@ class SklearnModel(RegressorMixin, BaseEstimator):
             predictions for the X covariates
         """
         if X is None and self.store_in_sample_predictions:
-            return self.data.y.unnormalize_y(np.mean(self._prediction_samples, axis=0))
+            predictions = self._average_samples(self._prediction_samples)
         elif X is None and not self.store_in_sample_predictions:
             raise ValueError(
                 "In sample predictions only possible if model.store_in_sample_predictions is `True`.  Either set the parameter to True or pass a non-None X parameter")
         else:
             check_predict_X(self, X)
             predictions = self._out_of_sample_predict(X)
-            if self.classification:
-                return np.round(predictions, 0)
-            return predictions
+        if self.classification:
+            return np.round(predictions, 0)
+        return predictions
 
     def predict_proba(self, X: np.ndarray = None) -> np.ndarray:
         if X is not None:
@@ -445,10 +445,7 @@ class SklearnModel(RegressorMixin, BaseEstimator):
 
     def predict_chain(self, X, chain_number):
         predictions_transformed = self._chain_pred_arr(X, chain_number)
-        predictions = self.data.y.unnormalize_y(np.mean(predictions_transformed, axis=0))
-        if self.classification:
-            predictions = scipy.stats.norm.cdf(predictions)
-        return predictions
+        return self._average_samples(predictions_transformed)
 
     def chain_mse_std(self, X, y, chain_number):
         predictions_transformed = self._chain_pred_arr(X, chain_number)
@@ -481,11 +478,14 @@ class SklearnModel(RegressorMixin, BaseEstimator):
         if X is not None and not hasattr(X, 'shape') and not hasattr(X, 'values'):
             X = np.asarray(X)
         samples = self._model_samples
-        predictions_transformed = [x.predict(X) for x in samples]
-        predictions = self.data.y.unnormalize_y(np.mean(predictions_transformed, axis=0))
+        return self._average_samples([x.predict(X) for x in samples])
+
+    def _average_samples(self, predictions_transformed):
+        mean = np.mean(predictions_transformed, axis=0)
         if self.classification:
-            predictions = scipy.stats.norm.cdf(predictions)
-        return predictions
+            # the trees fit the probit score itself, which is never normalized
+            return scipy.stats.norm.cdf(mean)
+        return self.data.y.unnormalize_y(mean)
 
     def fit_predict(self, X, y):
         self.fit(X, y)
