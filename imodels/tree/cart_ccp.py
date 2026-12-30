@@ -2,15 +2,30 @@ from copy import deepcopy
 from typing import List
 
 import numpy as np
-from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
-from sklearn.model_selection import cross_val_score
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone, is_classifier
+from sklearn.metrics import check_scoring
+from sklearn.model_selection import check_cv, cross_val_score
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
-from imodels.tree.hierarchical_shrinkage import HSTreeRegressor, HSTreeClassifier
+from imodels.tree.hierarchical_shrinkage import (HSTreeRegressor, HSTreeClassifier, _as_arrays,
+                                                 _weighted_rows, _weighted_score)
 from imodels.util.tree import compute_tree_complexity
 from imodels.util.introspection import RuleInspectionMixin
 from imodels.util.arguments import explicit_get_params, explicit_set_params
 from imodels.util.progress import progress_iter
+
+
+def _cross_val_score(est, X, y, sample_weight=None, cv=None, scoring=None):
+    """cross_val_score, with the folds fitted and scored using sample_weight."""
+    if sample_weight is None:
+        return cross_val_score(est, X, y, cv=cv, scoring=scoring)
+    X, y, sample_weight = _weighted_rows(*_as_arrays(X, y), sample_weight)
+    scorer = check_scoring(est, scoring)
+    return [
+        _weighted_score(scorer, clone(est).fit(X[train], y[train], sample_weight=sample_weight[train]),
+                        X[test], y[test], sample_weight=sample_weight[test])
+        for train, test in check_cv(cv, y, classifier=is_classifier(est)).split(X, y)
+    ]
 
 
 class DecisionTreeCCPClassifier(RuleInspectionMixin, ClassifierMixin, BaseEstimator):
@@ -214,10 +229,10 @@ class HSDecisionTreeCCPRegressorCV(HSTreeRegressor):
         for reg_param in progress_iter(self.reg_param_list, verbose=self.verbose,
                                        desc='cross-validating'):
             est = HSTreeRegressor(deepcopy(m.estimator_), reg_param)
-            cv_scores = cross_val_score(est, X, y, cv=self.cv, scoring=self.scoring)
+            cv_scores = _cross_val_score(est, X, y, sample_weight, cv=self.cv, scoring=self.scoring)
             self.scores_.append(np.mean(cv_scores))
         self.reg_param = self.reg_param_list[np.argmax(self.scores_)]
-        return super().fit(X=X, y=y)
+        return super().fit(X, y, sample_weight)
 
 
 class HSDecisionTreeCCPClassifierCV(HSTreeClassifier):
@@ -241,7 +256,7 @@ class HSDecisionTreeCCPClassifierCV(HSTreeClassifier):
         for reg_param in progress_iter(self.reg_param_list, verbose=self.verbose,
                                        desc='cross-validating'):
             est = HSTreeClassifier(deepcopy(m.estimator_), reg_param)
-            cv_scores = cross_val_score(est, X, y, cv=self.cv, scoring=self.scoring)
+            cv_scores = _cross_val_score(est, X, y, sample_weight, cv=self.cv, scoring=self.scoring)
             self.scores_.append(np.mean(cv_scores))
         self.reg_param = self.reg_param_list[np.argmax(self.scores_)]
-        return super().fit(X=X, y=y)
+        return super().fit(X, y, sample_weight)
