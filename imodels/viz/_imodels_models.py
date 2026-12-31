@@ -18,18 +18,22 @@ from ._views import AdditiveView, Term
 
 
 # ---------------------------------------------------------------- helpers
+def _is_placeholder(names):
+    """Whether these are the names imodels makes up for unnamed features: X_0, X_1, ... in order."""
+    return names == [f"X_{i}" for i in range(len(names))]
+
+
 def _names(model, X, feature_names, n=None):
     if feature_names is not None:
         return [str(f) for f in feature_names]
     if X is not None and hasattr(X, "columns"):
         return [str(c) for c in X.columns]
-    fd = getattr(model, "feature_dict_", None)  # imodels' record of names passed to fit
-    if fd and not all(str(v).startswith("X_") for v in fd.values()):
-        return [str(v) for v in fd.values()]
-    for attr in ("feature_names_in_", "feature_names_", "feature_names"):
-        v = getattr(model, attr, None)
-        if v is not None and len(v) and not str(v[0]).startswith("X_"):
-            return [str(c) for c in v]
+    fd = getattr(model, "feature_dict_", None) or {}  # imodels' record of names passed to fit
+    stored = [getattr(model, attr, None) for attr in ("feature_names_in_", "feature_names_", "feature_names")]
+    for names in [list(fd.values())] + stored:
+        names = [] if names is None else [str(c) for c in names]
+        if names and not _is_placeholder(names):  # columns may really be called X_7 or X_ray
+            return names
     n = n or getattr(model, "n_features_in_", None) or (np.asarray(X).shape[1] if X is not None else 0)
     return [f"x{i}" for i in range(n)]
 
