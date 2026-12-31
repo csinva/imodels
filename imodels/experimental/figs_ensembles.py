@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 
 import numpy as np
@@ -409,8 +410,8 @@ class FIGSExt(BaseEstimator):
         s = '------------\n' + \
             '\n\t+\n'.join([self._tree_to_str(t) for t in self.trees_])
         if hasattr(self, 'feature_names_') and self.feature_names_ is not None:
-            for i in range(len(self.feature_names_))[::-1]:
-                s = s.replace(f'X_{i}', self.feature_names_[i])
+            # all at once: a name can itself look like X_1
+            s = re.sub(r'X_(\d+)', lambda match: str(self.feature_names_[int(match.group(1))]), s)
         return s
 
     def predict(self, X):
