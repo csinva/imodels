@@ -189,3 +189,16 @@ def test_predict_proba_is_calibrated_on_average():
     model = RuleFitClassifier(n_estimators=10, max_rules=10, cv=False, random_state=0)
     probs = model.fit(X, y).predict_proba(X)[:, 1]
     assert abs(probs.mean() - y.mean()) < 0.02
+
+
+@pytest.mark.parametrize("random_state", [None, 0])
+def test_fit_leaves_global_random_state_alone(random_state):
+    rng = np.random.RandomState(0)
+    X = rng.randn(200, 6)
+    y = (X[:, 0] + X[:, 1] > 0).astype(int)
+
+    np.random.seed(123)
+    expected = np.random.rand(3)
+    np.random.seed(123)
+    RuleFitClassifier(n_estimators=10, random_state=random_state).fit(X, y)
+    np.testing.assert_array_equal(np.random.rand(3), expected)

@@ -78,8 +78,9 @@ def extract_rulefit(X, y, feature_names,
     elif not exp_rand_tree_size:  # simply fit with constant tree size
         tree_generator.fit(X, y)
     else:  # randomise tree size as per Friedman 2005 Sec 3.3
-        np.random.seed(random_state)
-        tree_sizes = np.random.exponential(
+        # a local generator: seeding numpy's global state would change the
+        # caller's random stream
+        tree_sizes = np.random.RandomState(random_state).exponential(
             scale=tree_size - 2, size=n_estimators)
         tree_sizes = np.asarray([2 + np.floor(tree_sizes[i_])
                                 for i_ in np.arange(len(tree_sizes))], dtype=int)
