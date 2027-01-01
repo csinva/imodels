@@ -9,7 +9,7 @@ from sklearn import tree
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from sklearn.model_selection import cross_val_score
 from sklearn.tree import plot_tree
-from sklearn.utils import check_array
+from sklearn.utils import check_array, check_random_state
 from joblib import Parallel, delayed
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.utils.validation import _check_sample_weight, check_is_fitted
@@ -137,6 +137,8 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
             A node will be split if this split induces a decrease of the impurity greater than or equal to this value.
         max_features
             The number of features to consider when looking for the best split (see https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestClassifier.html)
+        random_state: int, RandomState instance or None, default=None
+            Seeds the feature sampling of the stumps. Pass an int for reproducible fits.
         n_jobs: int, default=None
             Number of threads used to evaluate candidate splits, which are
             independent of one another. None means 1; -1 uses all processors.
@@ -168,9 +170,12 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
 
 
     def _fit_candidate_stumps(self, X, potential_splits, y_residuals_per_tree,
-                              sample_weight):
+                              sample_weight, rng):
         """Re-fit the stump for every candidate split, in parallel if asked."""
-        def fit_stump(potential_split):
+        # seeds are drawn up front so that threaded fits stay reproducible
+        seeds = rng.randint(np.iinfo(np.int32).max, size=len(potential_splits))
+
+        def fit_stump(potential_split, seed):
             return self._construct_node_with_stump(
                 X=X,
                 y=y_residuals_per_tree[potential_split.tree_num],
@@ -179,13 +184,16 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
                 sample_weight=sample_weight,
                 max_features=self.max_features,
                 depth=potential_split.depth,
+                random_state=seed,
             )
 
         n_jobs = 1 if self.n_jobs is None else self.n_jobs
         if n_jobs == 1 or len(potential_splits) < 2:
-            return [fit_stump(split) for split in potential_splits]
+            return [fit_stump(split, seed)
+                    for split, seed in zip(potential_splits, seeds)]
         return Parallel(n_jobs=n_jobs, backend="threading")(
-            delayed(fit_stump)(split) for split in potential_splits)
+            delayed(fit_stump)(split, seed)
+            for split, seed in zip(potential_splits, seeds))
 
     def _apply_class_weight(self, y, sample_weight):
         """Fold class_weight into sample_weight, which the splits already honor."""
@@ -212,6 +220,7 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
         compare_nodes_with_sample_weight=True,
         max_features=None,
         depth=None,
+        random_state=None,
     ):
         """
         Parameters
@@ -228,7 +237,7 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
 
         # fit stump
         stump = tree.DecisionTreeRegressor(
-            max_depth=1, max_features=max_features)
+            max_depth=1, max_features=max_features, random_state=random_state)
         sweight = None
         if sample_weight is not None:
             sweight = sample_weight[idxs]
@@ -382,6 +391,7 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
         # everything in potential_splits either is_root (so it can be added directly to self.trees_)
         # or it is a child of a root node that has already been added
         idxs = np.ones(X.shape[0], dtype=bool)
+        rng = check_random_state(self.random_state)
         node_init = self._construct_node_with_stump(
             X=X,
             y=y,
@@ -390,6 +400,7 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
             sample_weight=sample_weight,
             max_features=self.max_features,
             depth=0,
+            random_state=rng.randint(np.iinfo(np.int32).max),
         )
         potential_splits = [node_init]
         for node in potential_splits:
@@ -501,7 +512,7 @@ class FIGS(RuleInspectionMixin, BaseEstimator):
             # each candidate's stump is fit independently of the others, and
             # sklearn's tree builder releases the GIL, so this threads well
             updated_splits = self._fit_candidate_stumps(
-                X, potential_splits, y_residuals_per_tree, sample_weight)
+                X, potential_splits, y_residuals_per_tree, sample_weight, rng)
             for potential_split, potential_split_updated in zip(
                     potential_splits, updated_splits):
 

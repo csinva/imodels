@@ -4,6 +4,7 @@ from functools import partial
 
 import numpy as np
 import pandas as pd
+import pytest
 from sklearn.tree import DecisionTreeRegressor
 
 from imodels import FIGSClassifier, FIGSRegressor, FIGSClassifierCV, FIGSRegressorCV
@@ -443,3 +444,24 @@ def test_max_depth_keeps_other_trees_eligible():
     assert model.complexity_ == 2
     for root in model.trees_:
         assert root.left.depth == root.right.depth == 1
+
+
+@pytest.mark.parametrize("n_jobs", [1, 2])
+@pytest.mark.parametrize("model_cls", [FIGSClassifier, FIGSRegressor])
+def test_random_state_makes_fit_reproducible(model_cls, n_jobs):
+    rng = np.random.RandomState(0)
+    X = rng.randn(200, 10)
+    y = (X[:, 0] + X[:, 1] * X[:, 2] > 0).astype(int)
+
+    models = []
+    for global_seed in (1, 2):
+        np.random.seed(global_seed)
+        models.append(model_cls(max_rules=8, max_features="sqrt", random_state=0,
+                                n_jobs=n_jobs).fit(X, y))
+    assert str(models[0]) == str(models[1])
+    np.testing.assert_array_equal(models[0].predict(X), models[1].predict(X))
+
+    np.random.seed(0)
+    state = np.random.get_state()[1].copy()
+    model_cls(max_rules=8, random_state=0, n_jobs=n_jobs).fit(X, y)
+    np.testing.assert_array_equal(np.random.get_state()[1], state)
