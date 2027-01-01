@@ -460,6 +460,8 @@ def test_random_state_makes_fit_reproducible(model_cls, n_jobs):
                                 n_jobs=n_jobs).fit(X, y))
     assert str(models[0]) == str(models[1])
     np.testing.assert_array_equal(models[0].predict(X), models[1].predict(X))
+    serial = model_cls(max_rules=8, max_features="sqrt", random_state=0).fit(X, y)
+    assert str(serial) == str(models[0])
 
     np.random.seed(0)
     state = np.random.get_state()[1].copy()
