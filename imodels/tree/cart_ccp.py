@@ -73,6 +73,9 @@ class DecisionTreeCCPClassifier(RuleInspectionMixin, ClassifierMixin, BaseEstima
         # two models sharing one estimator cannot interfere with each other
         self.estimator_ = (DecisionTreeClassifier() if self.estimator_ is None
                            else deepcopy(self.estimator_))
+        if self.estimator_.get_params().get("random_state", 0) is None:
+            # unseeded, each fit of the pruning search would grow a different tree
+            self.estimator_.set_params(random_state=np.random.randint(np.iinfo(np.int32).max))
         params_for_fitting = self.estimator_.get_params()
         self._get_alpha(X, y, sample_weight, *args, **kwargs)
         params_for_fitting['ccp_alpha'] = self.alpha
@@ -168,6 +171,9 @@ class DecisionTreeCCPRegressor(RuleInspectionMixin, RegressorMixin, BaseEstimato
         # fit a copy (see DecisionTreeCCPClassifier.fit)
         self.estimator_ = (DecisionTreeRegressor() if self.estimator_ is None
                            else deepcopy(self.estimator_))
+        if self.estimator_.get_params().get("random_state", 0) is None:
+            # unseeded, each fit of the pruning search would grow a different tree
+            self.estimator_.set_params(random_state=np.random.randint(np.iinfo(np.int32).max))
         params_for_fitting = self.estimator_.get_params()
         self._get_alpha(X, y, sample_weight)
         params_for_fitting['ccp_alpha'] = self.alpha
@@ -207,9 +213,9 @@ class HSDecisionTreeCCPRegressorCV(HSTreeRegressor):
     def fit(self, X, y, sample_weight=None, *args, **kwargs):
         m = DecisionTreeCCPRegressor(self.estimator_, desired_complexity=self.desired_complexity)
         m.fit(X, y, sample_weight, *args, **kwargs)
-        # m prunes a copy of the estimator, so hand the alpha it found to the
-        # estimator that is shrunk below (HSTree.fit copies it before fitting)
-        self.estimator_ = deepcopy(self.estimator_).set_params(ccp_alpha=m.alpha)
+        # m prunes a seeded copy of the estimator, so shrink that same tree
+        # below (HSTree.fit copies it before fitting)
+        self.estimator_ = deepcopy(m.estimator_)
         self.scores_ = []
         for reg_param in progress_iter(self.reg_param_list, verbose=self.verbose,
                                        desc='cross-validating'):
@@ -234,9 +240,9 @@ class HSDecisionTreeCCPClassifierCV(HSTreeClassifier):
     def fit(self, X, y, sample_weight=None, *args, **kwargs):
         m = DecisionTreeCCPClassifier(self.estimator_, desired_complexity=self.desired_complexity)
         m.fit(X, y, sample_weight, *args, **kwargs)
-        # m prunes a copy of the estimator, so hand the alpha it found to the
-        # estimator that is shrunk below (HSTree.fit copies it before fitting)
-        self.estimator_ = deepcopy(self.estimator_).set_params(ccp_alpha=m.alpha)
+        # m prunes a seeded copy of the estimator, so shrink that same tree
+        # below (HSTree.fit copies it before fitting)
+        self.estimator_ = deepcopy(m.estimator_)
         self.scores_ = []
         for reg_param in progress_iter(self.reg_param_list, verbose=self.verbose,
                                        desc='cross-validating'):

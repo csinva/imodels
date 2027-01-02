@@ -92,3 +92,36 @@ def test_hs_ccp_cv_prunes_to_desired_complexity(hs_cls, ccp_cls, tree_cls, desir
     # same structure as the pruned tree; only the node values are shrunk
     assert np.array_equal(model.estimator_.tree_.feature, pruned.estimator_.tree_.feature)
     assert np.array_equal(model.estimator_.tree_.threshold, pruned.estimator_.tree_.threshold)
+
+
+def _regression_data():
+    X, _ = _data()
+    return X, X[:, 0] + 0.5 * np.random.RandomState(1).randn(len(X))
+
+
+def test_unseeded_tree_is_pruned_to_desired_complexity():
+    """The default tree is unseeded, so every fit of the pruning search grew a
+    different tree and the alpha found on one was applied to another: the
+    number of leaves changed from fit to fit
+    """
+    X, y = _regression_data()
+    for _ in range(10):
+        model = DecisionTreeCCPRegressor(desired_complexity=5).fit(X, y)
+        assert model.estimator_.get_n_leaves() == 5
+
+    X, y = _data()
+    sizes = {DecisionTreeCCPClassifier(desired_complexity=4).fit(X, y).estimator_.get_n_leaves()
+             for _ in range(10)}
+    assert len(sizes) == 1
+
+
+def test_unseeded_hs_ccp_cv_shrinks_the_pruned_tree():
+    """The CV model refit an unseeded copy with the pruning alpha, which was
+    often a different tree from the one pruned to desired_complexity
+    """
+    X, y = _regression_data()
+    for _ in range(5):
+        pruned = DecisionTreeCCPRegressor(desired_complexity=4).fit(X, y)
+        model = HSDecisionTreeCCPRegressorCV(desired_complexity=4).fit(X, y)
+        assert pruned.estimator_.get_n_leaves() == 4
+        assert model.estimator_.get_n_leaves() == 4
